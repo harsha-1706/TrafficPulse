@@ -12,7 +12,7 @@
     }
   ],
   "tags": [
-    { "name": "Health", "description": "Backend and Supabase connectivity checks (read-only)" },
+    { "name": "Health", "description": "Backend and Neon PostgreSQL connectivity checks (read-only)" },
     { "name": "Reference", "description": "Vehicle categories and junction network metadata (read-only)" },
     { "name": "Simulation", "description": "Simulation scenarios and synthetic traffic generation" },
     { "name": "Analytics", "description": "Historical traffic, congestion, and turning movement analytics (read-only)" },
@@ -39,10 +39,10 @@
     "/api/v1/health/database": {
       "get": {
         "tags": ["Health"],
-        "summary": "Live read-only Supabase connectivity check against vehicle_categories",
+        "summary": "Live read-only Neon PostgreSQL connectivity check against vehicle_categories",
         "responses": {
           "200": {
-            "description": "Supabase connected and 7 vehicle categories verified",
+            "description": "Neon PostgreSQL connected and 7 vehicle categories verified",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/DatabaseHealthResponse" }

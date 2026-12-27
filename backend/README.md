@@ -36,7 +36,7 @@ backend/
       ml-predictor.js
     config/
       env.js
-      supabase.js
+      db.js
     controllers/
       ai.controller.js
       analytics.controller.js
@@ -90,7 +90,7 @@ backend/
     health.test.js
     junctions.test.js
     simulation.test.js
-    supabase.test.js
+    db.test.js
     vehicle-categories.test.js
 ```
 
@@ -99,7 +99,7 @@ backend/
 ## Prerequisites & Startup
 
 - **Node.js:** v20+ recommended (verified with Node.js `v24.21.0`)
-- **Supabase Project:** TrafficPulse `demo-project` (`https://bcvseouobwiuuocqgkng.supabase.co`)
+- **Database:** Neon PostgreSQL (`neondb`, `production` branch; `DATABASE_URL` pooled runtime + `DIRECT_URL` direct migrations)
 
 Install dependencies and configure local `backend/.env` (never commit `.env` or share secrets):
 
