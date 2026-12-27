@@ -77,9 +77,9 @@ function buildHistoricalObs(totals = [360, 380, 400, 420], endIso = '2026-12-17T
 
 let activeServer = null;
 
-async function startServerWithMock(mockClient) {
+async function startServerWithMock(mockDbPool) {
   const config = loadEnv({ NODE_ENV: 'test' });
-  const app = createApp(config, { supabaseClient: mockClient });
+  const app = createApp(config, { dbPool: mockDbPool });
   await new Promise((resolve) => {
     activeServer = app.listen(0, '127.0.0.1', resolve);
   });
@@ -94,7 +94,7 @@ afterEach(async () => {
   }
 });
 
-function createForecastMockClient({
+function createForecastMockPool({
   junctionFound = true,
   scenarioFound = true,
   historicalObs = buildHistoricalObs(),
@@ -130,148 +130,49 @@ function createForecastMockClient({
   const forecastsList = storedForecasts.length > 0 ? storedForecasts : [aggForecast];
 
   return {
-    from(tableName) {
-      if (tableName === 'simulation_scenarios') {
-        return {
-          select() {
-            const chain = {
-              eq() {
-                return chain;
-              },
-              async maybeSingle() {
-                return { data: scenarioFound ? MOCK_SCENARIO : null, error: null };
-              },
-            };
-            return chain;
-          },
-        };
+    async query(sql, params = []) {
+      if (sql.includes('FROM public.simulation_scenarios')) {
+        return { rows: scenarioFound ? [MOCK_SCENARIO] : [] };
       }
 
-      if (tableName === 'junctions') {
-        return {
-          select() {
-            const chain = {
-              in() {
-                return chain;
-              },
-              eq() {
-                return chain;
-              },
-              async maybeSingle() {
-                return { data: junctionFound ? MOCK_JUNCTION : null, error: null };
-              },
-              order: async () => ({
-                data: junctionFound ? [MOCK_JUNCTION] : [],
-                error: null,
-              }),
-            };
-            return chain;
-          },
-        };
+      if (sql.includes('FROM public.junctions')) {
+        return { rows: junctionFound ? [MOCK_JUNCTION] : [] };
       }
 
-      if (tableName === 'vehicle_categories') {
-        return {
-          select() {
-            return {
-              order: async () => ({ data: MOCK_CATEGORIES, error: null }),
-            };
-          },
-        };
+      if (sql.includes('FROM public.vehicle_categories')) {
+        return { rows: MOCK_CATEGORIES };
       }
 
-      if (tableName === 'traffic_observations') {
-        return {
-          select(cols) {
-            const chain = {
-              in() {
-                return chain;
-              },
-              eq() {
-                return chain;
-              },
-              lte() {
-                return chain;
-              },
-              gte() {
-                return chain;
-              },
-              order() {
-                return chain;
-              },
-              async limit() {
-                if (cols.includes('observation_vehicle_counts')) {
-                  return { data: historicalObs, error: null };
-                }
-                return { data: actualObsForCompare, error: null };
-              },
-            };
-            return chain;
-          },
-        };
+      if (sql.includes('FROM public.traffic_observations')) {
+        if (sql.includes('observation_vehicle_counts')) {
+          return { rows: historicalObs };
+        }
+        return { rows: actualObsForCompare };
       }
 
-      if (tableName === 'traffic_forecasts') {
-        return {
-          select() {
-            let filterCategoryNotNull = false;
-            let eqId = null;
-            let eqModelName = null;
-            const chain = {
-              is() {
-                return chain;
-              },
-              not(_col, op) {
-                if (op === 'is') filterCategoryNotNull = true;
-                return chain;
-              },
-              in() {
-                return chain;
-              },
-              eq(col, val) {
-                if (col === 'id') eqId = val;
-                if (col === 'model_name') eqModelName = val;
-                return chain;
-              },
-              gte() {
-                return chain;
-              },
-              lte() {
-                return chain;
-              },
-              order() {
-                return chain;
-              },
-              async maybeSingle() {
-                const match = forecastsList.find((f) => f.id === eqId) || null;
-                return { data: match, error: null };
-              },
-              async limit() {
-                if (filterCategoryNotNull) {
-                  return { data: [], error: null };
-                }
-                const filtered = forecastsList.filter(
-                  (f) =>
-                    !f.vehicle_category_id &&
-                    (!eqModelName || f.model_name === eqModelName),
-                );
-                return { data: filtered, error: null };
-              },
-            };
-            return chain;
-          },
-        };
+      if (sql.includes('FROM public.traffic_forecasts')) {
+        if (sql.includes('WHERE tf.id = $1::uuid')) {
+          const match = forecastsList.find((f) => f.id === params[0]) || null;
+          return { rows: match ? [match] : [] };
+        }
+        if (sql.includes('tf.vehicle_category_id IS NOT NULL')) {
+          return { rows: [] };
+        }
+        const eqModelName = params[5];
+        const filtered = forecastsList.filter(
+          (f) => !f.vehicle_category_id && (!eqModelName || f.model_name === eqModelName),
+        );
+        return { rows: filtered };
       }
 
-      throw new Error(`Unexpected table: ${tableName}`);
-    },
-    async rpc(fnName, args) {
-      if (rpcSpy) rpcSpy({ fnName, args });
-      if (rpcError) return { data: null, error: rpcError };
-      return {
-        data: { inserted_forecasts: args.p_forecasts.length },
-        error: null,
-      };
+      if (sql.includes('public.insert_forecasts_batch')) {
+        const pForecasts = JSON.parse(params[0]);
+        if (rpcSpy) rpcSpy({ fnName: 'insert_forecasts_batch', args: { p_forecasts: pForecasts } });
+        if (rpcError) throw rpcError;
+        return { rows: [{ result: { inserted_forecasts: pForecasts.length } }] };
+      }
+
+      throw new Error(`Unexpected SQL: ${sql}`);
     },
   };
 }
@@ -372,7 +273,7 @@ describe('Forecast REST APIs', () => {
   it('generates and atomically stores forecasts on POST /api/v1/forecasts/generate', async () => {
     let rpcCall = null;
     const baseUrl = await startServerWithMock(
-      createForecastMockClient({
+      createForecastMockPool({
         rpcSpy: (c) => {
           rpcCall = c;
         },
@@ -401,8 +302,8 @@ describe('Forecast REST APIs', () => {
 
   it('rejects unsupported horizons, invalid timestamps, and duplicate forecast windows', async () => {
     const baseUrl = await startServerWithMock(
-      createForecastMockClient({
-        rpcError: { code: '23505', message: 'duplicate key' },
+      createForecastMockPool({
+        rpcError: Object.assign(new Error('duplicate key'), { code: '23505' }),
       }),
     );
 
@@ -430,7 +331,7 @@ describe('Forecast REST APIs', () => {
 
   it('handles sanitized 503 error on forecast RPC failure', async () => {
     const baseUrl = await startServerWithMock(
-      createForecastMockClient({
+      createForecastMockPool({
         rpcError: { code: 'XX000', message: 'secret postgres failure' },
       }),
     );
@@ -450,7 +351,7 @@ describe('Forecast REST APIs', () => {
 
   it('supports GET /api/v1/forecasts, /:id, /junctions/:id, and /compare', async () => {
     const baseUrl = await startServerWithMock(
-      createForecastMockClient({
+      createForecastMockPool({
         actualObsForCompare: [
           {
             id: 'obs-match-1',
@@ -532,7 +433,7 @@ describe('Forecast REST APIs', () => {
     };
 
     const baseUrl = await startServerWithMock(
-      createForecastMockClient({
+      createForecastMockPool({
         storedForecasts: [statRow, mlRow],
         actualObsForCompare: [
           {

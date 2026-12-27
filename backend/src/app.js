@@ -1,7 +1,7 @@
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
-import { createSupabaseAdminClient } from './config/supabase.js';
+import { createDbPool } from './config/db.js';
 import { createErrorHandler } from './middleware/error.middleware.js';
 import { notFoundHandler } from './middleware/not-found.middleware.js';
 import { createAiRouter } from './routes/ai.routes.js';
@@ -15,16 +15,16 @@ import { createVehicleCategoryRouter } from './routes/vehicle-category.routes.js
 /**
  * Builds and configures the Express application instance without binding a port.
  *
- * @param {{ nodeEnv: string, corsOrigins: string[], supabaseConfigured?: boolean, supabaseUrl?: string | null, supabaseServiceRoleKey?: string | null }} config
- * @param {{ supabaseClient?: import('@supabase/supabase-js').SupabaseClient | null }} [dependencies]
+ * @param {{ nodeEnv: string, corsOrigins: string[], databaseConfigured?: boolean, databaseUrl?: string | null, isServerless?: boolean }} config
+ * @param {{ dbPool?: import('pg').Pool | null }} [dependencies]
  */
 export function createApp(config, dependencies = {}) {
   const app = express();
-  const supabaseClient =
-    'supabaseClient' in dependencies
-      ? dependencies.supabaseClient
-      : config.supabaseConfigured
-        ? createSupabaseAdminClient(config)
+  const dbPool =
+    'dbPool' in dependencies
+      ? dependencies.dbPool
+      : config.databaseConfigured
+        ? createDbPool(config)
         : null;
 
   app.disable('x-powered-by');
@@ -49,13 +49,13 @@ export function createApp(config, dependencies = {}) {
     });
   }
 
-  app.use('/api/v1/health', createHealthRouter(config, { supabaseClient }));
-  app.use('/api/v1/vehicle-categories', createVehicleCategoryRouter({ supabaseClient }));
-  app.use('/api/v1/junctions', createJunctionRouter({ supabaseClient }));
-  app.use('/api/v1/simulation', createSimulationRouter({ supabaseClient }));
-  app.use('/api/v1/analytics', createAnalyticsRouter({ supabaseClient }));
-  app.use('/api/v1/forecasts', createForecastRouter({ supabaseClient }));
-  app.use('/api/v1/ai', createAiRouter({ supabaseClient }));
+  app.use('/api/v1/health', createHealthRouter(config, { dbPool }));
+  app.use('/api/v1/vehicle-categories', createVehicleCategoryRouter({ dbPool }));
+  app.use('/api/v1/junctions', createJunctionRouter({ dbPool }));
+  app.use('/api/v1/simulation', createSimulationRouter({ dbPool }));
+  app.use('/api/v1/analytics', createAnalyticsRouter({ dbPool }));
+  app.use('/api/v1/forecasts', createForecastRouter({ dbPool }));
+  app.use('/api/v1/ai', createAiRouter({ dbPool }));
 
   app.use(notFoundHandler);
   app.use(createErrorHandler({ nodeEnv: config.nodeEnv }));

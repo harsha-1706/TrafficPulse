@@ -215,16 +215,16 @@ function validateGenerateForecastInput(input) {
 /**
  * POST /api/v1/forecasts/generate
  */
-export async function generateShortTermForecasts(supabaseClient, rawInput) {
+export async function generateShortTermForecasts(dbPool, rawInput) {
   const params = validateGenerateForecastInput(rawInput);
 
   let scenario = null;
   if (params.scenarioId) {
-    scenario = await findScenarioById(supabaseClient, params.scenarioId);
+    scenario = await findScenarioById(dbPool, params.scenarioId);
   } else if (params.scenarioCode) {
-    scenario = await findScenarioByCode(supabaseClient, params.scenarioCode);
+    scenario = await findScenarioByCode(dbPool, params.scenarioCode);
   } else {
-    scenario = await findDefaultScenario(supabaseClient);
+    scenario = await findDefaultScenario(dbPool);
   }
 
   if (!scenario) {
@@ -232,8 +232,8 @@ export async function generateShortTermForecasts(supabaseClient, rawInput) {
   }
 
   const junctions = params.junctionIds
-    ? await findActiveJunctionsByIds(supabaseClient, params.junctionIds)
-    : await findActiveJunctions(supabaseClient);
+    ? await findActiveJunctionsByIds(dbPool, params.junctionIds)
+    : await findActiveJunctions(dbPool);
 
   if (params.junctionIds && junctions.length !== params.junctionIds.length) {
     throw createAppError(
@@ -259,7 +259,7 @@ export async function generateShortTermForecasts(supabaseClient, rawInput) {
     );
   }
 
-  const vehicleCategories = await findAllVehicleCategories(supabaseClient);
+  const vehicleCategories = await findAllVehicleCategories(dbPool);
   if (vehicleCategories.length !== 7) {
     throw createAppError(
       500,
@@ -270,7 +270,7 @@ export async function generateShortTermForecasts(supabaseClient, rawInput) {
 
   const allForecastRows = [];
   for (const junction of junctions) {
-    const historicalObservations = await findHistoricalObservationsForJunction(supabaseClient, {
+    const historicalObservations = await findHistoricalObservationsForJunction(dbPool, {
       junctionId: junction.id,
       scenarioId: scenario.id,
       beforeTimestamp: params.startTimestamp,
@@ -288,7 +288,7 @@ export async function generateShortTermForecasts(supabaseClient, rawInput) {
     allForecastRows.push(...junctionRows);
   }
 
-  const rpcSummary = await insertForecastsBatch(supabaseClient, allForecastRows);
+  const rpcSummary = await insertForecastsBatch(dbPool, allForecastRows);
   const stepsPerJunction = params.horizonMinutes / params.intervalMinutes;
   const startDate = new Date(params.startTimestamp);
   const endDate = new Date(startDate.getTime() + params.horizonMinutes * 60 * 1000);
@@ -321,7 +321,7 @@ export async function generateShortTermForecasts(supabaseClient, rawInput) {
 /**
  * GET /api/v1/forecasts
  */
-export async function listForecasts(supabaseClient, query = {}) {
+export async function listForecasts(dbPool, query = {}) {
   const filters = parseAnalyticsFilters(query, {
     allowJunctionId: true,
     allowLimit: true,
@@ -332,7 +332,7 @@ export async function listForecasts(supabaseClient, query = {}) {
   const limit = filters.limit;
 
   if (filters.junctionId) {
-    const junction = await findActiveJunctionById(supabaseClient, filters.junctionId);
+    const junction = await findActiveJunctionById(dbPool, filters.junctionId);
     if (!junction) {
       throw createAppError(404, 'JUNCTION_NOT_FOUND', 'Active junction not found.');
     }
@@ -343,7 +343,7 @@ export async function listForecasts(supabaseClient, query = {}) {
       ? query.modelName.trim()
       : FORECAST_MODEL_NAME;
 
-  const aggregateRows = await findAggregateForecasts(supabaseClient, {
+  const aggregateRows = await findAggregateForecasts(dbPool, {
     junctionId: filters.junctionId,
     scenarioId: filters.scenarioId,
     start: filters.start,
@@ -367,7 +367,7 @@ export async function listForecasts(supabaseClient, query = {}) {
     aggregateRows[0].target_interval_end,
   );
 
-  const categoryRows = await findCategoryForecastsForWindows(supabaseClient, {
+  const categoryRows = await findCategoryForecastsForWindows(dbPool, {
     junctionIds,
     scenarioId: filters.scenarioId,
     start: minStart,
@@ -390,19 +390,19 @@ export async function listForecasts(supabaseClient, query = {}) {
 /**
  * GET /api/v1/forecasts/:id
  */
-export async function getForecastById(supabaseClient, forecastIdParam) {
+export async function getForecastById(dbPool, forecastIdParam) {
   const id = typeof forecastIdParam === 'string' ? forecastIdParam.trim() : '';
   if (!UUID_REGEX.test(id)) {
     throw createAppError(400, 'INVALID_ID', 'Invalid forecast ID. Expected a valid UUID.');
   }
 
-  const row = await findForecastById(supabaseClient, id);
+  const row = await findForecastById(dbPool, id);
   if (!row) {
     throw createAppError(404, 'FORECAST_NOT_FOUND', 'Forecast record not found.');
   }
 
   if (!row.vehicle_category_id) {
-    const categoryRows = await findCategoryForecastsForWindows(supabaseClient, {
+    const categoryRows = await findCategoryForecastsForWindows(dbPool, {
       junctionIds: [row.junction_id],
       scenarioId: row.scenario_id,
       start: row.target_interval_start,
@@ -421,18 +421,18 @@ export async function getForecastById(supabaseClient, forecastIdParam) {
 /**
  * GET /api/v1/forecasts/junctions/:id
  */
-export async function listJunctionForecasts(supabaseClient, junctionIdParam, query = {}) {
+export async function listJunctionForecasts(dbPool, junctionIdParam, query = {}) {
   const junctionId = typeof junctionIdParam === 'string' ? junctionIdParam.trim() : '';
   if (!UUID_REGEX.test(junctionId)) {
     throw createAppError(400, 'INVALID_ID', 'Invalid junction ID. Expected a valid UUID.');
   }
 
-  const junction = await findActiveJunctionById(supabaseClient, junctionId);
+  const junction = await findActiveJunctionById(dbPool, junctionId);
   if (!junction) {
     throw createAppError(404, 'JUNCTION_NOT_FOUND', 'Active junction not found.');
   }
 
-  const forecasts = await listForecasts(supabaseClient, { ...query, junctionId });
+  const forecasts = await listForecasts(dbPool, { ...query, junctionId });
   return {
     junction: {
       id: junction.id,
@@ -447,7 +447,7 @@ export async function listJunctionForecasts(supabaseClient, junctionIdParam, que
 /**
  * GET /api/v1/forecasts/compare
  */
-export async function compareForecastsWithObservations(supabaseClient, query = {}) {
+export async function compareForecastsWithObservations(dbPool, query = {}) {
   const filters = parseAnalyticsFilters(query, {
     allowJunctionId: true,
     allowLimit: true,
@@ -458,7 +458,7 @@ export async function compareForecastsWithObservations(supabaseClient, query = {
   const limit = filters.limit;
 
   if (filters.junctionId) {
-    const junction = await findActiveJunctionById(supabaseClient, filters.junctionId);
+    const junction = await findActiveJunctionById(dbPool, filters.junctionId);
     if (!junction) {
       throw createAppError(404, 'JUNCTION_NOT_FOUND', 'Active junction not found.');
     }
@@ -469,7 +469,7 @@ export async function compareForecastsWithObservations(supabaseClient, query = {
       ? query.modelName.trim()
       : FORECAST_MODEL_NAME;
 
-  const forecasts = await findAggregateForecasts(supabaseClient, {
+  const forecasts = await findAggregateForecasts(dbPool, {
     junctionId: filters.junctionId,
     scenarioId: filters.scenarioId,
     start: filters.start,
@@ -498,7 +498,7 @@ export async function compareForecastsWithObservations(supabaseClient, query = {
     forecasts[0].target_interval_end,
   );
 
-  const actualObservations = await findActualObservationsForComparison(supabaseClient, {
+  const actualObservations = await findActualObservationsForComparison(dbPool, {
     junctionIds,
     scenarioId: filters.scenarioId,
     start: minStart,

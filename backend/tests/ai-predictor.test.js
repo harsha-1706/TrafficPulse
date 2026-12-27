@@ -102,9 +102,9 @@ function buildHistoricalObs(
 
 let activeServer = null;
 
-async function startServerWithMock(mockClient) {
+async function startServerWithMock(mockDbPool) {
   const config = loadEnv({ NODE_ENV: 'test' });
-  const app = createApp(config, { supabaseClient: mockClient });
+  const app = createApp(config, { dbPool: mockDbPool });
   await new Promise((resolve) => {
     activeServer = app.listen(0, '127.0.0.1', resolve);
   });
@@ -119,7 +119,7 @@ afterEach(async () => {
   }
 });
 
-function createAiMockClient({
+function createAiMockPool({
   junctions = [MOCK_JUNCTION_1, MOCK_JUNCTION_2],
   historicalByJunction = {
     [JUNCTION_ID_1]: buildHistoricalObs(JUNCTION_ID_1),
@@ -130,107 +130,46 @@ function createAiMockClient({
   rpcSpy = null,
 } = {}) {
   return {
-    from(tableName) {
-      if (tableName === 'simulation_scenarios') {
-        return {
-          select() {
-            const chain = {
-              eq() { return chain; },
-              async maybeSingle() { return { data: MOCK_SCENARIO, error: null }; },
-            };
-            return chain;
-          },
-        };
+    async query(sql, params = []) {
+      if (sql.includes('FROM public.simulation_scenarios')) {
+        return { rows: [MOCK_SCENARIO] };
       }
 
-      if (tableName === 'junctions') {
-        return {
-          select() {
-            let eqId = null;
-            let inIds = null;
-            const chain = {
-              eq(col, val) {
-                if (col === 'id') eqId = val;
-                return chain;
-              },
-              in(_col, vals) {
-                inIds = vals;
-                return chain;
-              },
-              async maybeSingle() {
-                const match = junctions.find((j) => j.id === eqId) || null;
-                return { data: match, error: null };
-              },
-              order: async () => ({
-                data: inIds ? junctions.filter((j) => inIds.includes(j.id)) : junctions,
-                error: null,
-              }),
-            };
-            return chain;
-          },
-        };
+      if (sql.includes('FROM public.junctions')) {
+        if (sql.includes('WHERE id = $1::uuid')) {
+          const match = junctions.find((j) => j.id === params[0]) || null;
+          return { rows: match ? [match] : [] };
+        }
+        if (sql.includes('WHERE id = ANY($1::uuid[])')) {
+          return { rows: junctions.filter((j) => params[0].includes(j.id)) };
+        }
+        return { rows: junctions };
       }
 
-      if (tableName === 'vehicle_categories') {
-        return {
-          select() {
-            return {
-              order: async () => ({ data: MOCK_CATEGORIES, error: null }),
-            };
-          },
-        };
+      if (sql.includes('FROM public.vehicle_categories')) {
+        return { rows: MOCK_CATEGORIES };
       }
 
-      if (tableName === 'traffic_observations') {
-        return {
-          select() {
-            let targetJId = null;
-            const chain = {
-              eq(col, val) {
-                if (col === 'junction_id') targetJId = val;
-                return chain;
-              },
-              lte() { return chain; },
-              order() { return chain; },
-              async limit() {
-                return { data: historicalByJunction[targetJId] || [], error: null };
-              },
-            };
-            return chain;
-          },
-        };
+      if (sql.includes('FROM public.traffic_observations')) {
+        const targetJId = params[0];
+        return { rows: historicalByJunction[targetJId] || [] };
       }
 
-      if (tableName === 'traffic_forecasts') {
-        return {
-          select() {
-            let isCatNotNull = false;
-            const chain = {
-              is() { return chain; },
-              not(_c, op) {
-                if (op === 'is') isCatNotNull = true;
-                return chain;
-              },
-              in() { return chain; },
-              eq() { return chain; },
-              gte() { return chain; },
-              lte() { return chain; },
-              order() { return chain; },
-              async limit() {
-                return { data: isCatNotNull ? [] : storedPredictions, error: null };
-              },
-            };
-            return chain;
-          },
-        };
+      if (sql.includes('FROM public.traffic_forecasts')) {
+        if (sql.includes('tf.vehicle_category_id IS NOT NULL')) {
+          return { rows: [] };
+        }
+        return { rows: storedPredictions };
       }
 
-      throw new Error(`Unexpected table: ${tableName}`);
-    },
-    async rpc(fnName, args) {
-      if (rpcSpy) rpcSpy({ fnName, args });
-      if (rpcError) return { data: null, error: rpcError };
-      return { data: { inserted_forecasts: args.p_forecasts.length }, error: null };
+      if (sql.includes('public.insert_forecasts_batch')) {
+        const pForecasts = JSON.parse(params[0]);
+        if (rpcSpy) rpcSpy({ fnName: 'insert_forecasts_batch', args: { p_forecasts: pForecasts } });
+        if (rpcError) throw rpcError;
+        return { rows: [{ result: { inserted_forecasts: pForecasts.length } }] };
+      }
+
+      throw new Error(`Unexpected SQL: ${sql}`);
     },
   };
 }
@@ -442,7 +381,7 @@ describe('AI Predictor REST APIs', () => {
   it('supports POST /api/v1/ai/predict for single and multiple junctions with optional persistence', async () => {
     let rpcCall = null;
     const baseUrl = await startServerWithMock(
-      createAiMockClient({
+      createAiMockPool({
         rpcSpy: (c) => { rpcCall = c; },
       }),
     );
@@ -488,7 +427,7 @@ describe('AI Predictor REST APIs', () => {
 
   it('validates invalid horizon, invalid junctionId, 404 junction, and duplicate persistence', async () => {
     const baseUrl = await startServerWithMock(
-      createAiMockClient({
+      createAiMockPool({
         rpcError: { code: '23505', message: 'duplicate key' },
       }),
     );
@@ -545,7 +484,7 @@ describe('AI Predictor REST APIs', () => {
   });
 
   it('serves GET /predictions, GET /predictions/:junctionId, GET /model/evaluation, and POST /explain', async () => {
-    const baseUrl = await startServerWithMock(createAiMockClient());
+    const baseUrl = await startServerWithMock(createAiMockPool());
 
     const listRes = await fetch(`${baseUrl}/api/v1/ai/predictions`);
     assert.equal(listRes.status, 200);
@@ -637,7 +576,7 @@ describe('AI Predictor REST APIs', () => {
 
   it('resolves junction-specific latest timestamps when startTimestamp is omitted across skewed windows and preserves STALE_HISTORICAL_DATA guard', async () => {
     const baseUrl = await startServerWithMock(
-      createAiMockClient({
+      createAiMockPool({
         historicalByJunction: {
           [JUNCTION_ID_1]: buildHistoricalObs(
             JUNCTION_ID_1,

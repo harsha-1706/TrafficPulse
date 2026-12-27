@@ -1,147 +1,232 @@
-import { executeSupabaseRead } from '../utils/errors.js';
+import { executeDbQuery } from '../utils/errors.js';
 
-const FORECAST_SELECT_COLUMNS =
-  'id, junction_id, scenario_id, vehicle_category_id, target_interval_start, target_interval_end, horizon_minutes, predicted_vehicle_count, predicted_pcu, predicted_congestion_index, predicted_congestion_level, confidence_lower, confidence_upper, confidence_score, model_name, model_version, forecast_generated_at, is_predicted, is_simulated_basis, junctions(id, code, name, corridor, junction_type), vehicle_categories(id, code, name, display_order)';
+const FORECAST_SELECT_FIELDS = `
+  tf.id,
+  tf.junction_id,
+  tf.scenario_id,
+  tf.vehicle_category_id,
+  tf.target_interval_start,
+  tf.target_interval_end,
+  tf.horizon_minutes,
+  tf.predicted_vehicle_count,
+  tf.predicted_pcu::float8 AS predicted_pcu,
+  tf.predicted_congestion_index::float8 AS predicted_congestion_index,
+  tf.predicted_congestion_level,
+  tf.confidence_lower,
+  tf.confidence_upper,
+  tf.confidence_score::float8 AS confidence_score,
+  tf.model_name,
+  tf.model_version,
+  tf.forecast_generated_at,
+  tf.is_predicted,
+  tf.is_simulated_basis,
+  json_build_object(
+    'id', j.id,
+    'code', j.code,
+    'name', j.name,
+    'corridor', j.corridor,
+    'junction_type', j.junction_type
+  ) AS junctions,
+  CASE
+    WHEN vc.id IS NOT NULL THEN json_build_object(
+      'id', vc.id,
+      'code', vc.code,
+      'name', vc.name,
+      'display_order', vc.display_order
+    )
+    ELSE NULL
+  END AS vehicle_categories
+`;
 
 /**
  * Retrieves recent historical simulated observations strictly prior to beforeTimestamp
  * for a specific junction, including per-category breakdowns.
  */
 export async function findHistoricalObservationsForJunction(
-  supabaseClient,
+  dbPool,
   { junctionId, scenarioId, beforeTimestamp, limit = 192 },
 ) {
-  const data = await executeSupabaseRead(supabaseClient, (client) =>
-    client
-      .from('traffic_observations')
-      .select(
-        'id, junction_id, scenario_id, interval_start, interval_end, interval_minutes, total_vehicles, total_pcu, congestion_index, congestion_level, observation_vehicle_counts(vehicle_category_id, vehicle_count, pcu_equivalent)',
-      )
-      .eq('junction_id', junctionId)
-      .eq('scenario_id', scenarioId)
-      .eq('is_simulated', true)
-      .lte('interval_end', beforeTimestamp)
-      .order('interval_start', { ascending: false })
-      .limit(limit),
+  const res = await executeDbQuery(dbPool, (pool) =>
+    pool.query(
+      `SELECT
+         o.id,
+         o.junction_id,
+         o.scenario_id,
+         o.interval_start,
+         o.interval_end,
+         o.interval_minutes,
+         o.total_vehicles,
+         o.total_pcu::float8 AS total_pcu,
+         o.congestion_index::float8 AS congestion_index,
+         o.congestion_level,
+         COALESCE(
+           (
+             SELECT json_agg(
+               json_build_object(
+                 'vehicle_category_id', ovc.vehicle_category_id,
+                 'vehicle_count', ovc.vehicle_count,
+                 'pcu_equivalent', ovc.pcu_equivalent::float8
+               )
+             )
+             FROM public.observation_vehicle_counts ovc
+             WHERE ovc.observation_id = o.id
+           ),
+           '[]'::json
+         ) AS observation_vehicle_counts
+       FROM public.traffic_observations o
+       WHERE o.junction_id = $1::uuid
+         AND o.scenario_id = $2::uuid
+         AND o.is_simulated = true
+         AND o.interval_end <= $3::timestamptz
+       ORDER BY o.interval_start DESC
+       LIMIT $4::integer`,
+      [junctionId, scenarioId, beforeTimestamp, limit],
+    ),
   );
 
-  return Array.isArray(data) ? data : [];
+  return Array.isArray(res?.rows) ? res.rows : [];
 }
 
 /**
- * Atomically inserts a batch of aggregate and category-level forecasts via RPC.
+ * Atomically inserts a batch of aggregate and category-level forecasts via stored function.
  */
-export async function insertForecastsBatch(supabaseClient, forecastRows) {
-  return executeSupabaseRead(
-    supabaseClient,
-    (client) =>
-      client.rpc('insert_forecasts_batch', {
-        p_forecasts: forecastRows,
-      }),
+export async function insertForecastsBatch(dbPool, forecastRows) {
+  const res = await executeDbQuery(
+    dbPool,
+    (pool) =>
+      pool.query(
+        'SELECT public.insert_forecasts_batch($1::jsonb) AS result',
+        [JSON.stringify(forecastRows)],
+      ),
     'Failed to persist forecast records.',
     {
       conflictMessage:
         'Forecast records for this model, generation timestamp, and target interval window already exist.',
     },
   );
+
+  return res?.rows?.[0]?.result ?? null;
 }
 
 /**
  * Queries aggregate forecast records (vehicle_category_id IS NULL) with optional filters.
  */
 export async function findAggregateForecasts(
-  supabaseClient,
+  dbPool,
   { junctionId, scenarioId, start, end, horizonMinutes, modelName = null, limit = 200 },
 ) {
-  const data = await executeSupabaseRead(supabaseClient, (client) => {
-    let query = client
-      .from('traffic_forecasts')
-      .select(FORECAST_SELECT_COLUMNS)
-      .is('vehicle_category_id', null)
-      .eq('is_predicted', true);
+  const res = await executeDbQuery(dbPool, (pool) =>
+    pool.query(
+      `SELECT ${FORECAST_SELECT_FIELDS}
+       FROM public.traffic_forecasts tf
+       JOIN public.junctions j ON j.id = tf.junction_id
+       LEFT JOIN public.vehicle_categories vc ON vc.id = tf.vehicle_category_id
+       WHERE tf.vehicle_category_id IS NULL
+         AND tf.is_predicted = true
+         AND ($1::uuid IS NULL OR tf.junction_id = $1::uuid)
+         AND ($2::uuid IS NULL OR tf.scenario_id = $2::uuid)
+         AND ($3::timestamptz IS NULL OR tf.target_interval_start >= $3::timestamptz)
+         AND ($4::timestamptz IS NULL OR tf.target_interval_end <= $4::timestamptz)
+         AND ($5::smallint IS NULL OR tf.horizon_minutes = $5::smallint)
+         AND ($6::varchar IS NULL OR tf.model_name = $6::varchar)
+       ORDER BY tf.target_interval_start ASC, tf.forecast_generated_at DESC
+       LIMIT $7::integer`,
+      [
+        junctionId ?? null,
+        scenarioId ?? null,
+        start ?? null,
+        end ?? null,
+        horizonMinutes ?? null,
+        modelName ?? null,
+        limit,
+      ],
+    ),
+  );
 
-    if (junctionId) query = query.eq('junction_id', junctionId);
-    if (scenarioId) query = query.eq('scenario_id', scenarioId);
-    if (start) query = query.gte('target_interval_start', start);
-    if (end) query = query.lte('target_interval_end', end);
-    if (horizonMinutes) query = query.eq('horizon_minutes', horizonMinutes);
-    if (modelName) query = query.eq('model_name', modelName);
-
-    return query
-      .order('target_interval_start', { ascending: true })
-      .order('forecast_generated_at', { ascending: false })
-      .limit(limit);
-  });
-
-  return Array.isArray(data) ? data : [];
+  return Array.isArray(res?.rows) ? res.rows : [];
 }
 
 /**
  * Queries category-level forecast rows matching a set of forecast interval keys.
  */
 export async function findCategoryForecastsForWindows(
-  supabaseClient,
+  dbPool,
   { junctionIds, scenarioId, start, end },
 ) {
   if (!Array.isArray(junctionIds) || junctionIds.length === 0) return [];
 
-  const data = await executeSupabaseRead(supabaseClient, (client) => {
-    let query = client
-      .from('traffic_forecasts')
-      .select(FORECAST_SELECT_COLUMNS)
-      .not('vehicle_category_id', 'is', null)
-      .in('junction_id', junctionIds)
-      .eq('is_predicted', true);
+  const res = await executeDbQuery(dbPool, (pool) =>
+    pool.query(
+      `SELECT ${FORECAST_SELECT_FIELDS}
+       FROM public.traffic_forecasts tf
+       JOIN public.junctions j ON j.id = tf.junction_id
+       LEFT JOIN public.vehicle_categories vc ON vc.id = tf.vehicle_category_id
+       WHERE tf.vehicle_category_id IS NOT NULL
+         AND tf.junction_id = ANY($1::uuid[])
+         AND tf.is_predicted = true
+         AND ($2::uuid IS NULL OR tf.scenario_id = $2::uuid)
+         AND ($3::timestamptz IS NULL OR tf.target_interval_start >= $3::timestamptz)
+         AND ($4::timestamptz IS NULL OR tf.target_interval_end <= $4::timestamptz)
+       ORDER BY tf.target_interval_start ASC
+       LIMIT 1000`,
+      [junctionIds, scenarioId ?? null, start ?? null, end ?? null],
+    ),
+  );
 
-    if (scenarioId) query = query.eq('scenario_id', scenarioId);
-    if (start) query = query.gte('target_interval_start', start);
-    if (end) query = query.lte('target_interval_end', end);
-
-    return query.order('target_interval_start', { ascending: true }).limit(1000);
-  });
-
-  return Array.isArray(data) ? data : [];
+  return Array.isArray(res?.rows) ? res.rows : [];
 }
 
 /**
  * Finds a single forecast record by UUID.
  */
-export async function findForecastById(supabaseClient, forecastId) {
-  const data = await executeSupabaseRead(supabaseClient, (client) =>
-    client
-      .from('traffic_forecasts')
-      .select(FORECAST_SELECT_COLUMNS)
-      .eq('id', forecastId)
-      .maybeSingle(),
+export async function findForecastById(dbPool, forecastId) {
+  const res = await executeDbQuery(dbPool, (pool) =>
+    pool.query(
+      `SELECT ${FORECAST_SELECT_FIELDS}
+       FROM public.traffic_forecasts tf
+       JOIN public.junctions j ON j.id = tf.junction_id
+       LEFT JOIN public.vehicle_categories vc ON vc.id = tf.vehicle_category_id
+       WHERE tf.id = $1::uuid
+       LIMIT 1`,
+      [forecastId],
+    ),
   );
 
-  return data ?? null;
+  return res?.rows?.[0] ?? null;
 }
 
 /**
  * Fetches actual simulated observations for forecast-vs-actual comparison.
  */
 export async function findActualObservationsForComparison(
-  supabaseClient,
+  dbPool,
   { junctionIds, scenarioId, start, end },
 ) {
   if (!Array.isArray(junctionIds) || junctionIds.length === 0) return [];
 
-  const data = await executeSupabaseRead(supabaseClient, (client) => {
-    let query = client
-      .from('traffic_observations')
-      .select(
-        'id, junction_id, scenario_id, interval_start, interval_end, total_vehicles, total_pcu, congestion_index, congestion_level',
-      )
-      .in('junction_id', junctionIds)
-      .eq('is_simulated', true);
+  const res = await executeDbQuery(dbPool, (pool) =>
+    pool.query(
+      `SELECT
+         id,
+         junction_id,
+         scenario_id,
+         interval_start,
+         interval_end,
+         total_vehicles,
+         total_pcu::float8 AS total_pcu,
+         congestion_index::float8 AS congestion_index,
+         congestion_level
+       FROM public.traffic_observations
+       WHERE junction_id = ANY($1::uuid[])
+         AND is_simulated = true
+         AND ($2::uuid IS NULL OR scenario_id = $2::uuid)
+         AND ($3::timestamptz IS NULL OR interval_start >= $3::timestamptz)
+         AND ($4::timestamptz IS NULL OR interval_end <= $4::timestamptz)
+       ORDER BY interval_start ASC
+       LIMIT 1000`,
+      [junctionIds, scenarioId ?? null, start ?? null, end ?? null],
+    ),
+  );
 
-    if (scenarioId) query = query.eq('scenario_id', scenarioId);
-    if (start) query = query.gte('interval_start', start);
-    if (end) query = query.lte('interval_end', end);
-
-    return query.order('interval_start', { ascending: true }).limit(1000);
-  });
-
-  return Array.isArray(data) ? data : [];
+  return Array.isArray(res?.rows) ? res.rows : [];
 }

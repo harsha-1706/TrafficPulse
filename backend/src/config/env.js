@@ -21,14 +21,38 @@ export function loadDotenvFile() {
   }
 }
 
+function parsePostgresUrl(rawValue, varName) {
+  const trimmed = (rawValue ?? '').trim();
+  if (!trimmed) return null;
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid ${varName}. Expected a valid postgresql:// or postgres:// URL.`);
+  }
+
+  if (parsedUrl.protocol !== 'postgres:' && parsedUrl.protocol !== 'postgresql:') {
+    throw new Error(
+      `Invalid ${varName}. Protocol must be postgres: or postgresql:.`,
+    );
+  }
+
+  if (!parsedUrl.hostname) {
+    throw new Error(`Invalid ${varName}. Missing PostgreSQL hostname.`);
+  }
+
+  return trimmed;
+}
+
 /**
  * Parses and validates backend runtime environment configuration.
  *
  * @param {Record<string, string | undefined>} envSource
- * @param {{ requireSupabase?: boolean }} [options]
+ * @param {{ requireDatabase?: boolean }} [options]
  */
 export function loadEnv(envSource = process.env, options = {}) {
-  const { requireSupabase = false } = options;
+  const { requireDatabase = false } = options;
 
   const nodeEnv = (envSource.NODE_ENV || 'development').trim();
   if (!VALID_NODE_ENVS.has(nodeEnv)) {
@@ -60,40 +84,22 @@ export function loadEnv(envSource = process.env, options = {}) {
     throw new Error('Invalid CORS_ORIGIN. Provide at least one valid origin.');
   }
 
-  const supabaseUrl = (envSource.SUPABASE_URL ?? '').trim();
-  if (supabaseUrl) {
-    let parsedUrl;
-    try {
-      parsedUrl = new URL(supabaseUrl);
-    } catch {
-      throw new Error(`Invalid SUPABASE_URL "${supabaseUrl}". Expected a valid HTTP/HTTPS URL.`);
-    }
-    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-      throw new Error(
-        `Invalid SUPABASE_URL "${supabaseUrl}". Protocol must be http: or https:.`,
-      );
-    }
+  const databaseUrl = parsePostgresUrl(envSource.DATABASE_URL, 'DATABASE_URL');
+  const directUrl = parsePostgresUrl(envSource.DIRECT_URL, 'DIRECT_URL');
+
+  if (requireDatabase && !databaseUrl) {
+    throw new Error('Missing required database configuration variable: DATABASE_URL.');
   }
 
-  const supabaseServiceRoleKey = (envSource.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
-
-  if (requireSupabase) {
-    const missing = [];
-    if (!supabaseUrl) missing.push('SUPABASE_URL');
-    if (!supabaseServiceRoleKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
-    if (missing.length > 0) {
-      throw new Error(
-        `Missing required Supabase configuration variable(s): ${missing.join(', ')}.`,
-      );
-    }
-  }
+  const isServerless = Boolean(envSource.VERCEL);
 
   return Object.freeze({
     nodeEnv,
     port,
     corsOrigins,
-    supabaseUrl: supabaseUrl || null,
-    supabaseServiceRoleKey: supabaseServiceRoleKey || null,
-    supabaseConfigured: Boolean(supabaseUrl && supabaseServiceRoleKey),
+    databaseUrl,
+    directUrl,
+    databaseConfigured: Boolean(databaseUrl),
+    isServerless,
   });
 }

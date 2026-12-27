@@ -5,7 +5,7 @@ import { createForecastController } from '../controllers/forecast.controller.js'
  * Builds the /api/v1/forecasts router.
  * Static paths (/compare, /junctions/:id) are registered before /:id.
  *
- * @param {{ supabaseClient?: import('@supabase/supabase-js').SupabaseClient | null }} [dependencies]
+ * @param {{ dbPool?: import('pg').Pool | null }} [dependencies]
  */
 export function createForecastRouter(dependencies = {}) {
   const router = Router();

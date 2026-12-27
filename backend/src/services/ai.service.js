@@ -211,17 +211,17 @@ function mapStoredPredictionRow(row, categoryRows = []) {
 /**
  * POST /api/v1/ai/predict
  */
-export async function predictTrafficWithMl(supabaseClient, rawInput, options = {}) {
+export async function predictTrafficWithMl(dbPool, rawInput, options = {}) {
   const params = validatePredictInput(rawInput);
   const artifact = options.artifact ?? loadMlModelArtifact();
 
   let scenario = null;
   if (params.scenarioId) {
-    scenario = await findScenarioById(supabaseClient, params.scenarioId);
+    scenario = await findScenarioById(dbPool, params.scenarioId);
   } else if (params.scenarioCode) {
-    scenario = await findScenarioByCode(supabaseClient, params.scenarioCode);
+    scenario = await findScenarioByCode(dbPool, params.scenarioCode);
   } else {
-    scenario = await findDefaultScenario(supabaseClient);
+    scenario = await findDefaultScenario(dbPool);
   }
 
   if (!scenario) {
@@ -229,8 +229,8 @@ export async function predictTrafficWithMl(supabaseClient, rawInput, options = {
   }
 
   const junctions = params.targetJunctionIds
-    ? await findActiveJunctionsByIds(supabaseClient, params.targetJunctionIds)
-    : await findActiveJunctions(supabaseClient);
+    ? await findActiveJunctionsByIds(dbPool, params.targetJunctionIds)
+    : await findActiveJunctions(dbPool);
 
   if (params.targetJunctionIds && junctions.length !== params.targetJunctionIds.length) {
     throw createAppError(
@@ -244,7 +244,7 @@ export async function predictTrafficWithMl(supabaseClient, rawInput, options = {
     throw createAppError(400, 'NO_ACTIVE_JUNCTIONS', 'No active junctions are available.');
   }
 
-  const vehicleCategories = await findAllVehicleCategories(supabaseClient);
+  const vehicleCategories = await findAllVehicleCategories(dbPool);
   if (vehicleCategories.length === 0) {
     throw createAppError(500, 'INVALID_VEHICLE_CATEGORIES', 'Seeded vehicle categories are missing.');
   }
@@ -253,7 +253,7 @@ export async function predictTrafficWithMl(supabaseClient, rawInput, options = {
   const allDbRows = [];
 
   for (const junction of junctions) {
-    const historicalObs = await findHistoricalObservationsForAi(supabaseClient, {
+    const historicalObs = await findHistoricalObservationsForAi(dbPool, {
       junctionId: junction.id,
       scenarioId: scenario.id,
       beforeTimestamp: params.startTimestamp,
@@ -305,7 +305,7 @@ export async function predictTrafficWithMl(supabaseClient, rawInput, options = {
   let insertedForecasts = 0;
   if (params.persist && allDbRows.length > 0) {
     try {
-      const rpcRes = await insertForecastsBatch(supabaseClient, allDbRows);
+      const rpcRes = await insertForecastsBatch(dbPool, allDbRows);
       insertedForecasts = Number(rpcRes?.inserted_forecasts ?? allDbRows.length);
       storageStatus = 'stored';
     } catch (err) {
@@ -365,7 +365,7 @@ export async function predictTrafficWithMl(supabaseClient, rawInput, options = {
 /**
  * GET /api/v1/ai/predictions
  */
-export async function listAiPredictions(supabaseClient, query = {}, options = {}) {
+export async function listAiPredictions(dbPool, query = {}, options = {}) {
   const filters = parseAnalyticsFilters(query, {
     allowJunctionId: true,
     allowLimit: true,
@@ -375,7 +375,7 @@ export async function listAiPredictions(supabaseClient, query = {}, options = {}
   const horizonMinutes = parseHorizonMinutes(query.horizonMinutes, null);
   const artifact = options.artifact ?? loadMlModelArtifact();
 
-  const aggRows = await findStoredMlPredictions(supabaseClient, {
+  const aggRows = await findStoredMlPredictions(dbPool, {
     modelName: artifact.modelName,
     junctionId: filters.junctionId,
     scenarioId: filters.scenarioId,
@@ -397,7 +397,7 @@ export async function listAiPredictions(supabaseClient, query = {}, options = {}
     aggRows[0].target_interval_end,
   );
 
-  const catRows = await findStoredMlCategoryPredictions(supabaseClient, {
+  const catRows = await findStoredMlCategoryPredictions(dbPool, {
     modelName: artifact.modelName,
     junctionIds,
     scenarioId: filters.scenarioId,
@@ -421,7 +421,7 @@ export async function listAiPredictions(supabaseClient, query = {}, options = {}
  * GET /api/v1/ai/predictions/:junctionId
  */
 export async function getJunctionAiPredictions(
-  supabaseClient,
+  dbPool,
   junctionIdParam,
   query = {},
   options = {},
@@ -431,12 +431,12 @@ export async function getJunctionAiPredictions(
     throw createAppError(400, 'INVALID_ID', 'Invalid junction ID. Expected a valid UUID.');
   }
 
-  const junction = await findActiveJunctionById(supabaseClient, junctionId);
+  const junction = await findActiveJunctionById(dbPool, junctionId);
   if (!junction) {
     throw createAppError(404, 'JUNCTION_NOT_FOUND', 'Active junction not found.');
   }
 
-  const stored = await listAiPredictions(supabaseClient, { ...query, junctionId }, options);
+  const stored = await listAiPredictions(dbPool, { ...query, junctionId }, options);
   if (stored.length > 0 || query.live === 'false') {
     return {
       junction: {
@@ -452,7 +452,7 @@ export async function getJunctionAiPredictions(
 
   const horizonMinutes = parseHorizonMinutes(query.horizonMinutes, 60);
   const livePrediction = await predictTrafficWithMl(
-    supabaseClient,
+    dbPool,
     {
       junctionId,
       horizonMinutes,
@@ -490,7 +490,7 @@ export function getAiModelEvaluation(options = {}) {
 /**
  * POST /api/v1/ai/explain
  */
-export async function explainAiPredictions(supabaseClient, rawInput, options = {}) {
+export async function explainAiPredictions(dbPool, rawInput, options = {}) {
   if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
     throw createAppError(400, 'INVALID_REQUEST', 'Request body must be a JSON object.');
   }
@@ -500,7 +500,7 @@ export async function explainAiPredictions(supabaseClient, rawInput, options = {
 
   if (!analytics) {
     predictionPayload = await predictTrafficWithMl(
-      supabaseClient,
+      dbPool,
       {
         junctionId: rawInput.junctionId,
         junctionIds: rawInput.junctionIds,

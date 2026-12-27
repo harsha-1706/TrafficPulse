@@ -5,7 +5,7 @@ import { createHealthController } from '../controllers/health.controller.js';
  * Builds the /api/v1/health router.
  *
  * @param {{ nodeEnv: string }} config
- * @param {{ supabaseClient?: import('@supabase/supabase-js').SupabaseClient | null }} [dependencies]
+ * @param {{ dbPool?: import('pg').Pool | null }} [dependencies]
  */
 export function createHealthRouter(config, dependencies = {}) {
   const router = Router();

@@ -4,10 +4,10 @@ import { checkDatabaseHealth } from '../services/database-health.service.js';
  * Creates health check controller handlers for /api/v1/health endpoints.
  *
  * @param {{ nodeEnv: string }} config
- * @param {{ supabaseClient?: import('@supabase/supabase-js').SupabaseClient | null }} [dependencies]
+ * @param {{ dbPool?: import('pg').Pool | null }} [dependencies]
  */
 export function createHealthController(config, dependencies = {}) {
-  const { supabaseClient = null } = dependencies;
+  const { dbPool = null } = dependencies;
 
   function getHealth(_req, res) {
     res.status(200).json({
@@ -18,7 +18,7 @@ export function createHealthController(config, dependencies = {}) {
       apiVersion: 'v1',
       database: {
         checked: false,
-        note: 'Backend HTTP health check only; use GET /api/v1/health/database to verify Supabase connectivity.',
+        note: 'Backend HTTP health check only; use GET /api/v1/health/database to verify Neon PostgreSQL connectivity.',
       },
       timestamp: new Date().toISOString(),
     });
@@ -26,7 +26,7 @@ export function createHealthController(config, dependencies = {}) {
 
   async function getDatabaseHealth(_req, res, next) {
     try {
-      const database = await checkDatabaseHealth(supabaseClient);
+      const database = await checkDatabaseHealth(dbPool);
       res.status(200).json({
         success: true,
         service: 'trafficpulse-backend',

@@ -19,14 +19,14 @@ function buildMeta(extra = {}) {
 /**
  * Creates controller handlers for /api/v1/forecasts endpoints.
  *
- * @param {{ supabaseClient?: import('@supabase/supabase-js').SupabaseClient | null }} [dependencies]
+ * @param {{ dbPool?: import('pg').Pool | null }} [dependencies]
  */
 export function createForecastController(dependencies = {}) {
-  const { supabaseClient = null } = dependencies;
+  const { dbPool = null } = dependencies;
 
   async function postGenerate(req, res, next) {
     try {
-      const data = await generateShortTermForecasts(supabaseClient, req.body);
+      const data = await generateShortTermForecasts(dbPool, req.body);
       res.status(201).json({
         success: true,
         data,
@@ -41,7 +41,7 @@ export function createForecastController(dependencies = {}) {
 
   async function getForecasts(req, res, next) {
     try {
-      const data = await listForecasts(supabaseClient, req.query);
+      const data = await listForecasts(dbPool, req.query);
       res.status(200).json({
         success: true,
         data,
@@ -54,7 +54,7 @@ export function createForecastController(dependencies = {}) {
 
   async function getForecast(req, res, next) {
     try {
-      const data = await getForecastById(supabaseClient, req.params.id);
+      const data = await getForecastById(dbPool, req.params.id);
       res.status(200).json({
         success: true,
         data,
@@ -67,7 +67,7 @@ export function createForecastController(dependencies = {}) {
 
   async function getJunctionForecasts(req, res, next) {
     try {
-      const data = await listJunctionForecasts(supabaseClient, req.params.id, req.query);
+      const data = await listJunctionForecasts(dbPool, req.params.id, req.query);
       res.status(200).json({
         success: true,
         data,
@@ -80,7 +80,7 @@ export function createForecastController(dependencies = {}) {
 
   async function getComparison(req, res, next) {
     try {
-      const data = await compareForecastsWithObservations(supabaseClient, req.query);
+      const data = await compareForecastsWithObservations(dbPool, req.query);
       res.status(200).json({
         success: true,
         data,

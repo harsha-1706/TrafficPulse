@@ -5,9 +5,9 @@ import { loadEnv } from '../src/config/env.js';
 
 let activeServer = null;
 
-async function startServerWithMock(mockSupabaseClient) {
+async function startServerWithMock(mockDbPool) {
   const config = loadEnv({ NODE_ENV: 'test' });
-  const app = createApp(config, { supabaseClient: mockSupabaseClient });
+  const app = createApp(config, { dbPool: mockDbPool });
 
   await new Promise((resolve) => {
     activeServer = app.listen(0, '127.0.0.1', resolve);
@@ -17,24 +17,16 @@ async function startServerWithMock(mockSupabaseClient) {
   return `http://127.0.0.1:${address.port}`;
 }
 
-function createCategoryMockClient({ data = [], error = null, throwErr = null, spy = null } = {}) {
+function createCategoryMockPool({ rows = [], throwErr = null, spy = null } = {}) {
   return {
-    from(tableName) {
-      return {
-        select(columns) {
-          return {
-            async order(orderCol, orderOpts) {
-              if (spy) {
-                spy({ tableName, columns, orderCol, orderOpts });
-              }
-              if (throwErr) {
-                throw throwErr;
-              }
-              return { data, error };
-            },
-          };
-        },
-      };
+    async query(sql, params) {
+      if (spy) {
+        spy({ sql, params });
+      }
+      if (throwErr) {
+        throw throwErr;
+      }
+      return { rows };
     },
   };
 }
@@ -50,18 +42,18 @@ describe('GET /api/v1/vehicle-categories', () => {
   it('retrieves vehicle categories ordered by display_order with explicit column selection', async () => {
     let querySpy = null;
     const rows = [
-      { id: 'u1', code: 'car', name: 'Cars', pcu_factor: '1.00', display_order: 1, description: 'Passenger cars' },
-      { id: 'u2', code: 'two_wheeler', name: 'Two-wheelers', pcu_factor: '0.50', display_order: 2, description: null },
-      { id: 'u3', code: 'three_wheeler', name: 'Three-wheelers', pcu_factor: '0.80', display_order: 3, description: null },
-      { id: 'u4', code: 'bus', name: 'Buses', pcu_factor: '3.00', display_order: 4, description: null },
-      { id: 'u5', code: 'lcv', name: 'Light Commercial Vehicles (LCVs)', pcu_factor: '1.50', display_order: 5, description: null },
-      { id: 'u6', code: 'truck', name: 'Trucks', pcu_factor: '3.00', display_order: 6, description: null },
-      { id: 'u7', code: 'bicycle', name: 'Bicycles', pcu_factor: '0.25', display_order: 7, description: null },
+      { id: 'u1', code: 'car', name: 'Cars', pcu_factor: 1.0, display_order: 1, description: 'Passenger cars' },
+      { id: 'u2', code: 'two_wheeler', name: 'Two-wheelers', pcu_factor: 0.5, display_order: 2, description: null },
+      { id: 'u3', code: 'three_wheeler', name: 'Three-wheelers', pcu_factor: 0.8, display_order: 3, description: null },
+      { id: 'u4', code: 'bus', name: 'Buses', pcu_factor: 3.0, display_order: 4, description: null },
+      { id: 'u5', code: 'lcv', name: 'Light Commercial Vehicles (LCVs)', pcu_factor: 1.5, display_order: 5, description: null },
+      { id: 'u6', code: 'truck', name: 'Trucks', pcu_factor: 3.0, display_order: 6, description: null },
+      { id: 'u7', code: 'bicycle', name: 'Bicycles', pcu_factor: 0.25, display_order: 7, description: null },
     ];
 
     const baseUrl = await startServerWithMock(
-      createCategoryMockClient({
-        data: rows,
+      createCategoryMockPool({
+        rows,
         spy: (q) => {
           querySpy = q;
         },
@@ -72,10 +64,9 @@ describe('GET /api/v1/vehicle-categories', () => {
     const body = await response.json();
 
     assert.equal(response.status, 200);
-    assert.equal(querySpy.tableName, 'vehicle_categories');
-    assert.notEqual(querySpy.columns.trim(), '*');
-    assert.equal(querySpy.orderCol, 'display_order');
-    assert.deepEqual(querySpy.orderOpts, { ascending: true });
+    assert.match(querySpy.sql, /FROM public\.vehicle_categories/i);
+    assert.equal(/SELECT\s+\*/i.test(querySpy.sql), false);
+    assert.match(querySpy.sql, /ORDER BY display_order ASC/i);
 
     assert.equal(body.success, true);
     assert.equal(body.meta.count, 7);
@@ -96,7 +87,7 @@ describe('GET /api/v1/vehicle-categories', () => {
   });
 
   it('returns 200 with an empty array when no vehicle categories exist', async () => {
-    const baseUrl = await startServerWithMock(createCategoryMockClient({ data: [] }));
+    const baseUrl = await startServerWithMock(createCategoryMockPool({ rows: [] }));
     const response = await fetch(`${baseUrl}/api/v1/vehicle-categories`);
     const body = await response.json();
 
@@ -109,9 +100,8 @@ describe('GET /api/v1/vehicle-categories', () => {
 
   it('returns sanitized 503 error when database query fails', async () => {
     const baseUrl = await startServerWithMock(
-      createCategoryMockClient({
-        data: null,
-        error: { message: 'secret postgres connection error' },
+      createCategoryMockPool({
+        throwErr: new Error('secret postgres connection error'),
       }),
     );
 

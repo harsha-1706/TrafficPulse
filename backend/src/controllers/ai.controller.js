@@ -21,14 +21,14 @@ function buildAiMeta(extra = {}) {
 /**
  * Creates controller handlers for /api/v1/ai endpoints.
  *
- * @param {{ supabaseClient?: import('@supabase/supabase-js').SupabaseClient | null }} [dependencies]
+ * @param {{ dbPool?: import('pg').Pool | null }} [dependencies]
  */
 export function createAiController(dependencies = {}) {
-  const { supabaseClient = null } = dependencies;
+  const { dbPool = null } = dependencies;
 
   async function postPredict(req, res, next) {
     try {
-      const data = await predictTrafficWithMl(supabaseClient, req.body);
+      const data = await predictTrafficWithMl(dbPool, req.body);
       res.status(200).json({
         success: true,
         data,
@@ -46,7 +46,7 @@ export function createAiController(dependencies = {}) {
 
   async function getPredictions(req, res, next) {
     try {
-      const data = await listAiPredictions(supabaseClient, req.query);
+      const data = await listAiPredictions(dbPool, req.query);
       res.status(200).json({
         success: true,
         data,
@@ -59,7 +59,7 @@ export function createAiController(dependencies = {}) {
 
   async function getJunctionPredictions(req, res, next) {
     try {
-      const data = await getJunctionAiPredictions(supabaseClient, req.params.junctionId, req.query);
+      const data = await getJunctionAiPredictions(dbPool, req.params.junctionId, req.query);
       res.status(200).json({
         success: true,
         data,
@@ -91,7 +91,7 @@ export function createAiController(dependencies = {}) {
 
   async function postExplain(req, res, next) {
     try {
-      const data = await explainAiPredictions(supabaseClient, req.body);
+      const data = await explainAiPredictions(dbPool, req.body);
       res.status(200).json({
         success: true,
         data,

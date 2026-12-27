@@ -1,12 +1,9 @@
 """Dataset loader for TrafficPulse AI Traffic Predictor.
 
-Loads historical synthetic traffic observations either from:
-1. Supabase PostgreSQL REST API (when SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
-   are provided in environment variables or backend/.env), or
-2. A deterministic local replica of TrafficPulse's seeded synthetic simulation
-   generator (backend/src/simulation/traffic-generator.js), which produces the
-   exact 24-hour, 10-junction, 960-observation demo dataset when credentials
-   are absent.
+Loads historical synthetic traffic observations using a deterministic Python
+replica of TrafficPulse's seeded synthetic simulation generator
+(backend/src/simulation/traffic-generator.js), producing the exact 24-hour,
+10-junction, 960-observation demo dataset without external network coupling.
 
 All traffic observations are synthetic demo data (is_simulated = True).
 """
@@ -15,9 +12,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
-import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -417,138 +411,9 @@ def generate_synthetic_dataset(
     return records, summary
 
 
-def _read_backend_dotenv(repo_root: Path) -> dict[str, str]:
-    env_path = repo_root / "backend" / ".env"
-    values: dict[str, str] = {}
-    if not env_path.exists():
-        return values
-    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        values[k.strip()] = v.strip().strip('"').strip("'")
-    return values
-
-
-def _supabase_get(base_url: str, service_key: str, path_and_query: str) -> list[dict[str, Any]]:
-    url = f"{base_url.rstrip('/')}/rest/v1/{path_and_query.lstrip('/')}"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "apikey": service_key,
-            "Authorization": f"Bearer {service_key}",
-            "Accept": "application/json",
-        },
-        method="GET",
-    )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return json.loads(resp.read().decode("utf-8"))
-
-
-def load_observations_from_supabase(repo_root: Path) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
-    """Fetches observations from Supabase if credentials are configured locally."""
-    dotenv_vals = _read_backend_dotenv(repo_root)
-    supabase_url = os.environ.get("SUPABASE_URL") or dotenv_vals.get("SUPABASE_URL", "")
-    service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or dotenv_vals.get("SUPABASE_SERVICE_ROLE_KEY", "")
-    if not supabase_url or not service_key:
-        return None
-
-    junctions = _supabase_get(supabase_url, service_key, "junctions?is_active=eq.true&select=*")
-    categories = _supabase_get(supabase_url, service_key, "vehicle_categories?select=*")
-    cat_by_id = {c["id"]: c["code"] for c in categories}
-    junc_by_id = {j["id"]: j for j in junctions}
-
-    obs_rows: list[dict[str, Any]] = []
-    offset = 0
-    page_size = 500
-    while True:
-        query = (
-            "traffic_observations?"
-            "is_simulated=eq.true"
-            "&select=id,junction_id,interval_start,interval_end,interval_minutes,total_vehicles,total_pcu,avg_speed_kmh,congestion_index,congestion_level,"
-            "observation_vehicle_counts(vehicle_category_id,vehicle_count),"
-            "turning_movements(movement_type,vehicle_count)"
-            f"&order=interval_start.asc&limit={page_size}&offset={offset}"
-        )
-        batch = _supabase_get(supabase_url, service_key, query)
-        if not batch:
-            break
-        obs_rows.extend(batch)
-        if len(batch) < page_size:
-            break
-        offset += page_size
-
-    if not obs_rows:
-        return None
-
-    records: list[dict[str, Any]] = []
-    for obs in obs_rows:
-        j = junc_by_id.get(obs["junction_id"])
-        if not j:
-            continue
-        cat_counts = {c["code"]: 0 for c in VEHICLE_CATEGORIES}
-        for ovc in obs.get("observation_vehicle_counts") or []:
-            code = cat_by_id.get(ovc["vehicle_category_id"])
-            if code:
-                cat_counts[code] = int(ovc["vehicle_count"])
-        turns = {"left": 0, "right": 0, "straight": 0}
-        for tm in obs.get("turning_movements") or []:
-            mtype = tm.get("movement_type")
-            if mtype in turns:
-                turns[mtype] = int(tm["vehicle_count"])
-        records.append(
-            {
-                "junction_code": j["code"],
-                "junction_name": j["name"],
-                "junction_type": j["junction_type"],
-                "lane_count": int(j["lane_count"]),
-                "hourly_capacity_pcu": int(j["hourly_capacity_pcu"]),
-                "interval_start": obs["interval_start"],
-                "interval_end": obs["interval_end"],
-                "interval_minutes": int(obs["interval_minutes"]),
-                "total_vehicles": int(obs["total_vehicles"]),
-                "total_pcu": float(obs["total_pcu"]),
-                "avg_speed_kmh": float(obs["avg_speed_kmh"]) if obs.get("avg_speed_kmh") is not None else 0.0,
-                "congestion_index": float(obs["congestion_index"]),
-                "congestion_level": obs["congestion_level"],
-                "cat_car": cat_counts["car"],
-                "cat_two_wheeler": cat_counts["two_wheeler"],
-                "cat_three_wheeler": cat_counts["three_wheeler"],
-                "cat_bus": cat_counts["bus"],
-                "cat_lcv": cat_counts["lcv"],
-                "cat_truck": cat_counts["truck"],
-                "cat_bicycle": cat_counts["bicycle"],
-                "turn_left": turns["left"],
-                "turn_right": turns["right"],
-                "turn_straight": turns["straight"],
-                "is_simulated": True,
-                "data_source": "simulated",
-            }
-        )
-
-    summary = {
-        "source": "supabase_live_rest_api",
-        "is_simulated": True,
-        "junction_count": len({r["junction_code"] for r in records}),
-        "observation_count": len(records),
-        "vehicle_count_records": len(records) * len(VEHICLE_CATEGORIES),
-        "turning_movement_records": len(records) * 3,
-        "total_vehicles": sum(r["total_vehicles"] for r in records),
-        "total_pcu": round(sum(r["total_pcu"] for r in records), 2),
-    }
-    return records, summary
-
-
-def load_dataset(repo_root: Path, prefer_supabase: bool = True) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Loads the TrafficPulse synthetic dataset from Supabase if configured, else deterministic replica."""
-    if prefer_supabase:
-        try:
-            loaded = load_observations_from_supabase(repo_root)
-            if loaded is not None:
-                return loaded
-        except Exception:
-            pass
+def load_dataset(_repo_root: Path | None = None, prefer_supabase: bool = False) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Loads the TrafficPulse deterministic synthetic dataset."""
+    _ = prefer_supabase
     return generate_synthetic_dataset()
 
 

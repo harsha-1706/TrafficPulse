@@ -27,33 +27,20 @@ const postmanEnv = JSON.parse(postmanEnvRaw);
 
 let activeServer = null;
 
-function createContractMockClient() {
+function createContractMockPool() {
   return {
-    from() {
-      const chain = {
-        select() { return chain; },
-        eq() { return chain; },
-        in() { return chain; },
-        is() { return chain; },
-        not() { return chain; },
-        gte() { return chain; },
-        lte() { return chain; },
-        order() { return chain; },
-        async maybeSingle() { return { data: null, error: null }; },
-        async limit() { return { data: [], error: null }; },
-        then(resolve) { return Promise.resolve({ data: [], error: null }).then(resolve); },
-      };
-      return chain;
-    },
-    async rpc() {
-      return { data: {}, error: null };
+    async query(sql) {
+      if (sql.includes('get_analytics_')) {
+        return { rows: [{ result: {} }] };
+      }
+      return { rows: [] };
     },
   };
 }
 
 async function startServer() {
   const config = loadEnv({ NODE_ENV: 'test' });
-  const app = createApp(config, { supabaseClient: createContractMockClient() });
+  const app = createApp(config, { dbPool: createContractMockPool() });
   await new Promise((resolve) => {
     activeServer = app.listen(0, '127.0.0.1', resolve);
   });
