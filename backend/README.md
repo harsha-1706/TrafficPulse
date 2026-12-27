@@ -1,9 +1,10 @@
 # TrafficPulse Backend
 
-Modular **Node.js + Express.js** REST API backend for **TrafficPulse** (an independent Mobility Tech traffic analytics demo inspired by the Bengaluru Mobility Challenge 2024).
+Modular **Node.js + Express.js** REST API backend for **TrafficPulse** (an independent Mobility Tech traffic analytics demo inspired by the Bengaluru Mobility Challenge 2024). See the [branch README](../README.md) for ML integration context.
 
-> **Current Phase (4.7 — API Contract Verification, Postman Collection & Integration Readiness):**
-> Documents and verifies all 18 implemented REST endpoints with an OpenAPI 3.1 specification ([openapi.json](docs/openapi.json)), Postman collection & environment ([TrafficPulse_Mobility_Demo_API.postman_collection.json](postman/TrafficPulse_Mobility_Demo_API.postman_collection.json)), and Frontend Integration Guide ([FRONTEND_INTEGRATION_GUIDE.md](docs/FRONTEND_INTEGRATION_GUIDE.md)). **Frontend UI and advanced ML are deferred to subsequent phases.**
+> **Branch Snapshot (`vishwa-ml-llm-automation` — 23 REST Endpoints + Pre-Neon Client):**
+> Exposes all **23 implemented REST endpoints** including `/api/v1/ai/*` ML prediction and grounded explanation alongside Vercel Serverless config ([api/index.js](api/index.js), [vercel.json](vercel.json)), OpenAPI `3.1.0` ([openapi.json](docs/openapi.json)), Postman collection ([TrafficPulse_Mobility_Demo_API.postman_collection.json](postman/TrafficPulse_Mobility_Demo_API.postman_collection.json)), and [FRONTEND_INTEGRATION_GUIDE.md](docs/FRONTEND_INTEGRATION_GUIDE.md).
+> **Production Runtime Note (`main` / `develop`):** Production (`https://trafficpulse-api.vercel.app`) has since migrated from `config/supabase.js` (`@supabase/supabase-js`) to **Neon PostgreSQL** (`config/db.js`, `pg` `8.23.1`, pooled `DATABASE_URL`).
 
 ---
 
@@ -14,7 +15,11 @@ backend/
   package.json
   package-lock.json
   .env.example
+  .vercelignore
+  vercel.json
   README.md
+  api/
+    index.js
   docs/
     FRONTEND_INTEGRATION_GUIDE.md
     openapi.json
@@ -24,10 +29,17 @@ backend/
   src/
     app.js
     server.js
+    ai/
+      artifacts/
+        traffic_ml_model_v1.json
+      feature-engineering.js
+      llm-explainer.js
+      ml-predictor.js
     config/
       env.js
       supabase.js
     controllers/
+      ai.controller.js
       analytics.controller.js
       forecast.controller.js
       health.controller.js
@@ -35,12 +47,14 @@ backend/
       simulation.controller.js
       vehicle-category.controller.js
     repositories/
+      ai.repository.js
       analytics.repository.js
       forecast.repository.js
       junction.repository.js
       simulation.repository.js
       vehicle-category.repository.js
     routes/
+      ai.routes.js
       analytics.routes.js
       forecast.routes.js
       health.routes.js
@@ -48,6 +62,7 @@ backend/
       simulation.routes.js
       vehicle-category.routes.js
     services/
+      ai.service.js
       analytics.service.js
       database-health.service.js
       forecast.service.js
@@ -68,6 +83,7 @@ backend/
     utils/
       errors.js
   tests/
+    ai-predictor.test.js
     analytics.test.js
     contracts.test.js
     env.test.js
@@ -83,8 +99,8 @@ backend/
 
 ## Prerequisites & Startup
 
-- **Node.js:** v20+ recommended (verified with Node.js `v24.21.0`)
-- **Supabase Project:** TrafficPulse `demo-project` (`https://bcvseouobwiuuocqgkng.supabase.co`)
+- **Node.js:** `v20+` recommended (verified with Node.js `v24.21.0`)
+- **Database Snapshot on This Branch:** Legacy Supabase configuration (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`) plus optional `AI_EXPLANATION_PROVIDER`, `GEMINI_API_KEY`, and `GROQ_API_KEY` in [backend/.env.example](.env.example). *(Production runtime on `main`/`develop` connects to **Neon PostgreSQL** via `DATABASE_URL` / `DIRECT_URL`.)*
 
 Install dependencies and configure local `backend/.env` (never commit `.env` or share secrets):
 
@@ -262,22 +278,39 @@ Sample `POST /api/v1/forecasts/generate` request:
 
 ---
 
+## AI/ML Prediction & Grounded Explanation Endpoints (`/api/v1/ai`)
+
+- **In-Process ML Artifact (`src/ai/artifacts/traffic_ml_model_v1.json`):** Trained offline in [../ml/README.md](../ml/README.md) (Ridge Regression over 32 features) and bundled for Vercel via `backend/vercel.json`.
+- **Per-Junction Origin Resolution:** Omitting `startTimestamp` on `POST /api/v1/ai/predict` resolves each junction's latest completed `interval_end`; explicit origins >30 minutes past the latest observation return `400 STALE_HISTORICAL_DATA`.
+- **Grounded Explanation (`src/ai/llm-explainer.js`):** Sends only computed `analyticsSummary` metrics and falls back cleanly to `deterministic_analytics` when optional `GEMINI_API_KEY`/`GROQ_API_KEY` env vars are unset.
+
+| Endpoint | Method | Purpose |
+| --- | --- | --- |
+| `/api/v1/ai/predict` | `POST` | Runs single- or multi-junction ML predictions (`persist: false` default) with grounded explanation |
+| `/api/v1/ai/predictions` | `GET` | Queries stored ML forecast rows (`model_name = traffic_ml_model_v1`) |
+| `/api/v1/ai/predictions/:junctionId` | `GET` | Returns stored ML rows or runs on-demand inference (`live=false` disables fallback inference) |
+| `/api/v1/ai/model/evaluation` | `GET` | Returns chronological walk-forward CV metrics, horizon comparisons, and prototype limitations |
+| `/api/v1/ai/explain` | `POST` | Generates grounded narrative highlights for computed prediction analytics |
+
+---
+
 ## API Documentation, Postman & Frontend Integration
 
-- **OpenAPI 3.1 Specification:** [docs/openapi.json](docs/openapi.json) (machine-readable OpenAPI 3.1.0 contract covering all 18 endpoints; Swagger UI runtime middleware is intentionally omitted to avoid extra runtime dependencies).
-- **Postman Collection:** [postman/TrafficPulse_Mobility_Demo_API.postman_collection.json](postman/TrafficPulse_Mobility_Demo_API.postman_collection.json) (8 folders, 19 requests with `pm.test` assertions).
+- **OpenAPI 3.1 Specification:** [docs/openapi.json](docs/openapi.json) (machine-readable OpenAPI 3.1.0 contract covering all 23 endpoints; Swagger UI runtime middleware is intentionally omitted to avoid extra runtime dependencies).
+- **Postman Collection:** [postman/TrafficPulse_Mobility_Demo_API.postman_collection.json](postman/TrafficPulse_Mobility_Demo_API.postman_collection.json) (8 folders, 19 requests covering core Health–Forecast routes; `/api/v1/ai/*` routes are verified in `tests/ai-predictor.test.js`).
 - **Postman Local Environment Example:** [postman/TrafficPulse_Local.postman_environment.example.json](postman/TrafficPulse_Local.postman_environment.example.json) (`baseUrl = http://localhost:5000`, zero secrets).
 - **Frontend Integration Guide:** [docs/FRONTEND_INTEGRATION_GUIDE.md](docs/FRONTEND_INTEGRATION_GUIDE.md).
-- **Contract Consistency Note:** Resource/analytics/forecast endpoints use `{ success, data, meta }`, while `/api/v1/health` and `/api/v1/health/database` preserve their flat Phase 4.1 health envelope. All errors use `{ success: false, error: { code, message }, timestamp }`. `GET /api/v1/forecasts` and `/compare` enforce `400 INVALID_LIMIT` when `limit > 500` (matching `/analytics/traffic-trends` at `1000`).
+- **Contract Consistency Note:** Resource/analytics/forecast/AI endpoints use `{ success, data, meta }`, while `/api/v1/health` and `/api/v1/health/database` preserve their flat Phase 4.1 health envelope. All errors use `{ success: false, error: { code, message }, timestamp }`. `GET /api/v1/forecasts` and `/compare` enforce `400 INVALID_LIMIT` when `limit > 500` (matching `/analytics/traffic-trends` at `1000`).
 
 ---
 
 ## Automated Tests & Limitations
 
-Run the offline automated test suite (no network or live credentials required):
+Install this branch's backend dependencies first (`@supabase/supabase-js` on this pre-Neon snapshot), then run the offline test suite:
 
 ```bash
+npm --prefix backend install
 npm --prefix backend test
 ```
 
-- **Known Limitations:** `POST /api/v1/simulation/generate` caps requests at `96` intervals and `960` total observations per call to prevent uncontrolled database growth; no destructive reset endpoint is exposed; forecasting and historical analytics endpoints are deferred to Phase 4.5+.
+- **Known Limitations:** `POST /api/v1/simulation/generate` caps requests at `96` intervals and `960` total observations per call to prevent uncontrolled database growth; no destructive reset endpoint is exposed; all datasets and ML evaluations use 24h synthetic demo data, and Neon PostgreSQL `pg` migration updates reside downstream on `develop` and `main`.

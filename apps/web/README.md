@@ -1,36 +1,46 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# TrafficPulse Web Frontend (`apps/web/`)
 
-## Getting Started
+Next.js `16.5.2` (App Router + Turbopack) + TypeScript mobility analytics dashboard for **TrafficPulse** (Team **TRINETRA-X** · `YUGMORA '26`) on **`vishwa-ml-llm-automation`**. See the [branch README](../../README.md) and https://github.com/harsha-1706/TrafficPulse (production UI at https://trafficpulse-web.vercel.app) for full Neon-backed production details.
 
-First, run the development server:
+> **Security & Provenance Rules:** Never store database URLs, legacy Supabase keys, or LLM keys (`GEMINI_API_KEY`, `GROQ_API_KEY`) inside `apps/web/` or `NEXT_PUBLIC_*`. All data and AI inference requests flow exclusively through the Express REST API (`NEXT_PUBLIC_API_BASE_URL`), and all views distinguish synthetic observations (`Simulated`) from model outputs (`Predicted (Simulated Basis)`).
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+---
+
+## Implemented Routes (`7` App Router Pages)
+
+1. `/` — Mobility Control Tower Landing Page & live REST preview (`LandingPageView.tsx`)
+2. `/dashboard` — Control Tower Overview, Leaflet corridor map & Watchlist (`OverviewDashboard.tsx`)
+3. `/junctions` — Interactive junction explorer, ranking table & node inspector (`JunctionMonitoringView.tsx`)
+4. `/analytics` — IST historical time-series, peak hours, heatmap & period comparison (`TrafficAnalyticsView.tsx`)
+5. `/turning-patterns` — Approach SVG turning schematics & movement shares (`TurningPatternsView.tsx`)
+6. `/forecasting` — Statistical short-term forecast engine (`ForecastingView.tsx`) **plus** Experimental AI Traffic Predictor & Grounded Explanation (`AiTrafficPredictorPanel.tsx`)
+7. `/simulation` — Simulation generator (`409` duplicate guard) & read-only `1x`/`2x`/`4x` timeline playback (`SimulationView.tsx`)
+
+---
+
+## Key Frontend Modules (`src/` & `tests/`)
+
+- `src/lib/api-client.ts` — Centralized `fetch` REST client reading `NEXT_PUBLIC_API_BASE_URL` (defaults to `http://localhost:5000/api/v1` locally)
+- `src/lib/ai-predictor-helpers.ts` — Builds `POST /api/v1/ai/predict` payloads; omits `startTimestamp` by default (`Auto`) so the backend resolves each junction's latest completed observation
+- `src/lib/use-api-resource.ts` — Abort-safe client loader with loading/refresh/error/retry handling
+- `src/components/maps/CorridorLeafletMap.tsx` — Client-only Leaflet `1.9.4` + OpenStreetMap map with `relative z-0` stacking isolation and tile error fallback
+- `tests/ai-predictor-helpers.test.mjs` — Unit tests for AI request timestamp validation and default origin handling (`5/5` passing)
+
+---
+
+## Environment & Scripts
+
+Copy [apps/web/.env.example](.env.example) to `apps/web/.env.local` for local development:
+
+```env
+NEXT_PUBLIC_API_BASE_URL=http://localhost:5000/api/v1
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```powershell
+corepack pnpm --dir apps/web install
+corepack pnpm --dir apps/web run dev -- -p 3100
+corepack pnpm --dir apps/web run typecheck
+corepack pnpm --dir apps/web run lint
+corepack pnpm --dir apps/web run build
+node --test apps/web/tests/ai-predictor-helpers.test.mjs
+```

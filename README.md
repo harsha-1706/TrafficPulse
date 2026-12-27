@@ -1,47 +1,66 @@
 # TrafficPulse — ML Forecasting & AI Explanation Branch (`vishwa-ml-llm-automation`)
 
-**TrafficPulse** is an independent **Mobility Tech** traffic analytics, simulation, statistical forecasting, ML prediction, and AI-assisted explanation platform built by Team **TRINETRA-X** (YUGMORA '26), inspired by the Bengaluru Mobility Challenge 2024.
+**TrafficPulse** is an independent **Mobility Tech** traffic analytics, synthetic simulation, statistical forecasting, ML prediction, and AI-assisted explanation platform built by Team **TRINETRA-X** (`YUGMORA '26`), inspired by the Bengaluru Mobility Challenge 2024.
 
-> **Branch Scope (`vishwa-ml-llm-automation`):** Contains the complete AI/ML prediction and grounded explanation module integrated onto `develop` via PR #7, alongside the full database, backend, Next.js frontend, and Vercel deployment baseline.
+- **Official Repository:** https://github.com/harsha-1706/TrafficPulse
+- **Branch Scope (`vishwa-ml-llm-automation`):** Contains the AI/ML prediction pipeline (`ml/`), in-process Node.js inference (`backend/src/ai/`), `/api/v1/ai/*` endpoints (`23` total OpenAPI endpoints), and `AiTrafficPredictorPanel.tsx` integrated onto `develop` via PR #7 (alongside the Vercel Serverless configuration and pre-Neon Supabase backend client).
+- **Production Runtime Note (`main` / `develop`):** Production TrafficPulse has completed its Supabase-to-Neon database migration (`neondb`, Node `pg` driver) on `develop` and `main`, and Vercel (`trafficpulse-web` & `trafficpulse-api`) auto-deploys from `main`.
 
-## Live Production URLs (Deployed from `develop`)
-- **Frontend:** https://trafficpulse-web.vercel.app
-- **Backend API:** https://trafficpulse-api.vercel.app
-- **AI Model Evaluation:** https://trafficpulse-api.vercel.app/api/v1/ai/model/evaluation
+> **Synthetic Data Disclaimer:** All training, evaluation, and dashboard observations are structured synthetic demo traffic (`is_simulated = true`, `isSimulationData = true`) and short-term predictions (`isPredicted = true`). They do not represent live CCTV streams or verified real-world Bengaluru traffic measurements.
 
-## AI & ML Capabilities Implemented on This Branch
-- **Offline Training & Chronological CV (`ml/`):** Pure Python 3.10+ pipeline (`ml/train_and_evaluate.py`, `ml/pure_ml.py`, `ml/features.py`, `ml/data_loader.py`) evaluating Ridge Regression, Random Forest, Extra Trees, and Gradient Boosting across a 5-fold expanding-window walk-forward CV (`3` valid regime folds, `2` cold-start excluded folds) over synthetic 24h traffic (`960` intervals across `10` junctions) predicting residual delta (`total_vehicles - wavg_8_vehicles`).
-- **Serialized Artifact & In-Process Node Inference (`backend/src/ai/`):** Exports the selected **Ridge Regression** artifact ([traffic_ml_model_v1.json](backend/src/ai/artifacts/traffic_ml_model_v1.json), `32` features, `17.7 KB`) and executes zero-latency inference directly in Express (`ml-predictor.js`, `feature-engineering.js`)—bundled for Vercel via `backend/vercel.json`.
-- **Per-Junction Origin & Freshness Guard:** Omitting `startTimestamp` resolves the latest completed observation separately for each junction (`MAX_ORIGIN_GAP_MINUTES = 30`); stale explicit origins fail cleanly with `400 STALE_HISTORICAL_DATA`, and ML forecasts isolate cleanly from statistical `weighted_diurnal_trend_v1` endpoints via `model_name`.
-- **Grounded AI Explanations (`backend/src/ai/llm-explainer.js`):** Sends only computed ML `analyticsSummary` metrics (never invents traffic numbers). Supports optional free-tier `GEMINI_API_KEY` or `GROQ_API_KEY` server-side with automatic fallback to `deterministic_analytics` (`mode: "structured_analytics_fallback"`) when unconfigured or rate-limited.
-- **Frontend Integration (`apps/web/src/components/forecasting/AiTrafficPredictorPanel.tsx`):** Integrated on `/forecasting` with junction selector, `15/30/60/120m` horizons, `Auto` / `Midpoint` origin controls, Observed vs. ML Predicted timeline + uncertainty band, 7-class predicted split, and Walk-Forward Model Evaluation table.
+---
 
-## Implemented AI REST Endpoints (`/api/v1/ai`)
+## Live Production Deployment (Served from `main`)
+
+- **Frontend (Vercel Hobby · `trafficpulse-web`):** https://trafficpulse-web.vercel.app
+- **Backend REST API (Vercel Hobby · `trafficpulse-api`):** https://trafficpulse-api.vercel.app
+- **Neon Database Health:** https://trafficpulse-api.vercel.app/api/v1/health/database
+- **AI Evaluation Metrics:** https://trafficpulse-api.vercel.app/api/v1/ai/model/evaluation
+
+---
+
+## AI & ML Capabilities on This Branch
+
+- **Offline Training & Chronological CV (`ml/`):** Python `3.10+` standard-library trainer (`ml/train_and_evaluate.py`, `ml/pure_ml.py`, `ml/features.py`, `ml/data_loader.py`) evaluating Ridge Regression, Random Forest, Extra Trees, and Gradient Boosting across a 5-fold expanding-window walk-forward CV (`3` valid regime folds; `2` excluded cold-start regime folds) over synthetic 24-hour traffic (`960` intervals across `10` junctions) predicting residual delta (`total_vehicles - wavg_8_vehicles`).
+- **Serialized JSON Artifact & In-Process Express Inference (`backend/src/ai/`):** Exports the selected Ridge Regression model ([traffic_ml_model_v1.json](backend/src/ai/artifacts/traffic_ml_model_v1.json), `32` features, `modelVersion: v2`) so Express executes deterministic inference synchronously (`ml-predictor.js`, `feature-engineering.js`), bundled cleanly via [backend/vercel.json](backend/vercel.json).
+- **Per-Junction Origin & Freshness Guard:** Omitting `startTimestamp` resolves each junction's latest completed observation (`MAX_ORIGIN_GAP_MINUTES = 30`); stale explicit origins return `400 STALE_HISTORICAL_DATA`, while statistical `/api/v1/forecasts` routes isolate cleanly by `model_name`.
+- **Grounded AI Explanations (`backend/src/ai/llm-explainer.js`):** Sends only computed ML `analyticsSummary` metrics (never invents traffic numbers); supports optional server-side `GEMINI_API_KEY` or `GROQ_API_KEY` and falls back cleanly to `deterministic_analytics` (`mode: "structured_analytics_fallback"`) when unconfigured or rate-limited.
+- **Frontend Predictor Panel (`apps/web/src/components/forecasting/AiTrafficPredictorPanel.tsx`):** Integrated on `/forecasting` with junction selection, `15/30/60/120m` horizons, `Auto` / `Midpoint` origin controls, timeline + uncertainty band, 7-category predicted breakdown, and walk-forward evaluation metrics.
+
+---
+
+## AI REST Endpoints (`/api/v1/ai`)
+
 - `POST /api/v1/ai/predict` — Runs single- or multi-junction ML inference (`persist: false` default) with grounded explanation
 - `GET /api/v1/ai/predictions` — Lists stored ML forecast rows (`traffic_ml_model_v1`)
 - `GET /api/v1/ai/predictions/:junctionId` — Fetches stored ML rows or runs on-demand inference
 - `GET /api/v1/ai/model/evaluation` — Serves chronological evaluation benchmarks and limitations
 - `POST /api/v1/ai/explain` — Generates grounded narrative highlights from structured analytics
 
-## Setup & Test Verification
-```bash
-# Offline ML unit & pipeline tests (Python 3.10+ stdlib only)
+---
+
+## Setup & Verification on This Branch
+
+```powershell
+# Offline ML unit & pipeline parity tests (verified 3/3 OK)
 python -m unittest discover -s ml -p "test_*.py" -v
 
-# Backend unit, contract (23 routes), and AI tests (76 tests)
-npm --prefix backend test
-
-# Frontend AI helper tests (5 tests), typecheck, lint, and build
+# Frontend AI predictor helper tests (verified 5/5 passed)
 node --test apps/web/tests/ai-predictor-helpers.test.mjs
-corepack pnpm --dir apps/web run typecheck
-corepack pnpm --dir apps/web run lint
-corepack pnpm --dir apps/web run build
+
+# Backend on this branch uses pre-Neon @supabase/supabase-js (install branch deps before testing)
+npm --prefix backend install
+npm --prefix backend test
 ```
 
-## Known Limitations & Data Provenance
-- Trained and evaluated exclusively on **synthetic** 24h demo traffic (`isSimulationData: true`, `isPredicted: true`); does not model multi-day, weekday/weekend, seasonal, or live Bengaluru CCTV traffic.
-- Current Vercel production deployment runs with deterministic grounded fallback (`llmUsed: false`) at ₹0 until an optional server-side `GEMINI_API_KEY` or `GROQ_API_KEY` is configured.
+*(Note: For the production **Neon PostgreSQL** `pg` runtime and `75`-test suite, use `main` or `develop`.)*
+
+---
 
 ## Documentation Links
+
 - [ml/README.md](ml/README.md) — ML training pipeline and evaluation methodology
-- [backend/README.md](backend/README.md) | [DEPLOYMENT.md](DEPLOYMENT.md) | [DATABASE_DESIGN.md](DATABASE_DESIGN.md) | [CONTRIBUTING.md](CONTRIBUTING.md)
+- [backend/README.md](backend/README.md) — Branch-snapshot backend REST API documentation (`23` endpoints)
+- [apps/web/README.md](apps/web/README.md) — Frontend module documentation (`7` Next.js routes)
+- [supabase/README.md](supabase/README.md) — SQL migrations & legacy Supabase config notice
+- [DEPLOYMENT.md](DEPLOYMENT.md) | [DATABASE_DESIGN.md](DATABASE_DESIGN.md) | [ARCHITECTURE.md](ARCHITECTURE.md) | [CONTRIBUTING.md](CONTRIBUTING.md)
