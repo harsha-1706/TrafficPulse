@@ -2,8 +2,9 @@
 
 Modular **Node.js + Express.js** REST API backend for **TrafficPulse** (an independent Mobility Tech traffic analytics demo inspired by the Bengaluru Mobility Challenge 2024).
 
-> **Current Phase (4.7 — API Contract Verification, Postman Collection & Integration Readiness):**
-> Documents and verifies all 18 implemented REST endpoints with an OpenAPI 3.1 specification ([openapi.json](docs/openapi.json)), Postman collection & environment ([TrafficPulse_Mobility_Demo_API.postman_collection.json](postman/TrafficPulse_Mobility_Demo_API.postman_collection.json)), and Frontend Integration Guide ([FRONTEND_INTEGRATION_GUIDE.md](docs/FRONTEND_INTEGRATION_GUIDE.md)). **Frontend UI and advanced ML are deferred to subsequent phases.**
+> **Branch Snapshot (`nihal-frontend` · Phase 4.7 Backend Baseline):**
+> Documents and verifies the 18 Phase 4.7 REST endpoints synced onto `nihal-frontend` (`backend/src/config/supabase.js` legacy client) with OpenAPI 3.1 ([openapi.json](docs/openapi.json)), Postman ([TrafficPulse_Mobility_Demo_API.postman_collection.json](postman/TrafficPulse_Mobility_Demo_API.postman_collection.json)), and [FRONTEND_INTEGRATION_GUIDE.md](docs/FRONTEND_INTEGRATION_GUIDE.md).
+> **Production Runtime Note (`main` / `develop`):** The live production backend (`https://trafficpulse-api.vercel.app`) has since migrated from Supabase to **Neon PostgreSQL** (`pg` `8.23.1`, pooled `DATABASE_URL`), deployed to Vercel Serverless (`backend/api/index.js`), and expanded to **23 endpoints** including `/api/v1/ai/*`. See the [root README on `main`](https://github.com/harsha-1706/TrafficPulse#readme).
 
 ---
 
@@ -83,8 +84,8 @@ backend/
 
 ## Prerequisites & Startup
 
-- **Node.js:** v20+ recommended (verified with Node.js `v24.21.0`)
-- **Supabase Project:** TrafficPulse `demo-project` (`https://bcvseouobwiuuocqgkng.supabase.co`)
+- **Node.js:** `v20+` recommended (verified with Node.js `v24.21.0`)
+- **Database Snapshot on This Branch:** Legacy Supabase configuration (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`) in [backend/.env.example](.env.example). *(Production `main`/`develop` runtime now connects to **Neon PostgreSQL** via `DATABASE_URL` / `DIRECT_URL`.)*
 
 Install dependencies and configure local `backend/.env` (never commit `.env` or share secrets):
 
@@ -280,4 +281,4 @@ Run the offline automated test suite (no network or live credentials required):
 npm --prefix backend test
 ```
 
-- **Known Limitations:** `POST /api/v1/simulation/generate` caps requests at `96` intervals and `960` total observations per call to prevent uncontrolled database growth; no destructive reset endpoint is exposed; forecasting and historical analytics endpoints are deferred to Phase 4.5+.
+- **Known Limitations:** `POST /api/v1/simulation/generate` caps requests at `96` intervals and `960` total observations per call to prevent uncontrolled database growth; no destructive reset endpoint is exposed; the ML predictor (`/api/v1/ai/*`), Vercel serverless entry, and Neon `pg` migration reside downstream on `develop` and `main`.
