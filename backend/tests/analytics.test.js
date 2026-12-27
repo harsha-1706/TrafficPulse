@@ -22,9 +22,9 @@ const SAMPLE_JUNCTION = {
 
 let activeServer = null;
 
-async function startServerWithMock(mockClient) {
+async function startServerWithMock(mockDbPool) {
   const config = loadEnv({ NODE_ENV: 'test' });
-  const app = createApp(config, { supabaseClient: mockClient });
+  const app = createApp(config, { dbPool: mockDbPool });
   await new Promise((resolve) => {
     activeServer = app.listen(0, '127.0.0.1', resolve);
   });
@@ -39,35 +39,38 @@ afterEach(async () => {
   }
 });
 
-function createAnalyticsMockClient({
+function createAnalyticsMockPool({
   junctionFound = true,
   rpcResponses = {},
   rpcError = null,
   rpcSpy = null,
 } = {}) {
   return {
-    from(tableName) {
-      if (tableName === 'junctions') {
-        return {
-          select() {
-            const chain = {
-              eq() {
-                return chain;
-              },
-              async maybeSingle() {
-                return { data: junctionFound ? SAMPLE_JUNCTION : null, error: null };
-              },
-            };
-            return chain;
-          },
-        };
+    async query(sql, params = []) {
+      if (sql.includes('FROM public.junctions')) {
+        return { rows: junctionFound ? [SAMPLE_JUNCTION] : [] };
       }
-      throw new Error(`Unexpected table query: ${tableName}`);
-    },
-    async rpc(fnName, args) {
-      if (rpcSpy) rpcSpy({ fnName, args });
-      if (rpcError) return { data: null, error: rpcError };
-      return { data: rpcResponses[fnName] ?? {}, error: null };
+
+      const fnMatch = sql.match(/public\.(get_analytics_[a-z_]+)\(/);
+      if (fnMatch) {
+        const fnName = fnMatch[1];
+        const args =
+          fnName === 'get_analytics_traffic_trends'
+            ? {
+                p_start: params[0],
+                p_end: params[1],
+                p_junction_id: params[2],
+                p_scenario_id: params[3],
+                p_interval_minutes: params[4],
+                p_limit: params[5],
+              }
+            : { params };
+        if (rpcSpy) rpcSpy({ fnName, args });
+        if (rpcError) throw rpcError;
+        return { rows: [{ result: rpcResponses[fnName] ?? {} }] };
+      }
+
+      throw new Error(`Unexpected SQL: ${sql}`);
     },
   };
 }
@@ -75,7 +78,7 @@ function createAnalyticsMockClient({
 describe('Analytics REST APIs - Valid Responses & Aggregations', () => {
   it('returns overview analytics with provenance and percentage shares', async () => {
     const baseUrl = await startServerWithMock(
-      createAnalyticsMockClient({
+      createAnalyticsMockPool({
         rpcResponses: {
           get_analytics_overview: {
             total_junctions: 10,
@@ -135,7 +138,7 @@ describe('Analytics REST APIs - Valid Responses & Aggregations', () => {
 
   it('returns single-junction analytics with turning movements and category breakdown', async () => {
     const baseUrl = await startServerWithMock(
-      createAnalyticsMockClient({
+      createAnalyticsMockPool({
         rpcResponses: {
           get_analytics_junction_detail: {
             observation_count: 96,
@@ -196,7 +199,7 @@ describe('Analytics REST APIs - Valid Responses & Aggregations', () => {
   it('returns time-bucketed traffic trends and tracks excluded partial buckets', async () => {
     let capturedArgs = null;
     const baseUrl = await startServerWithMock(
-      createAnalyticsMockClient({
+      createAnalyticsMockPool({
         rpcSpy: ({ args }) => {
           capturedArgs = args;
         },
@@ -246,7 +249,7 @@ describe('Analytics REST APIs - Valid Responses & Aggregations', () => {
 
   it('returns vehicle distribution percentages summing cleanly', async () => {
     const baseUrl = await startServerWithMock(
-      createAnalyticsMockClient({
+      createAnalyticsMockPool({
         rpcResponses: {
           get_analytics_vehicle_distribution: {
             observation_count: 10,
@@ -274,7 +277,7 @@ describe('Analytics REST APIs - Valid Responses & Aggregations', () => {
 
   it('returns congestion summary, junction summaries, and time-series', async () => {
     const baseUrl = await startServerWithMock(
-      createAnalyticsMockClient({
+      createAnalyticsMockPool({
         rpcResponses: {
           get_analytics_congestion: {
             observation_count: 96,
@@ -337,7 +340,7 @@ describe('Analytics REST APIs - Valid Responses & Aggregations', () => {
 
   it('returns turning movement totals and junction breakdown', async () => {
     const baseUrl = await startServerWithMock(
-      createAnalyticsMockClient({
+      createAnalyticsMockPool({
         rpcResponses: {
           get_analytics_turning_movements: {
             observation_count: 96,
@@ -377,7 +380,7 @@ describe('Analytics REST APIs - Valid Responses & Aggregations', () => {
 describe('Analytics REST APIs - Empty Dataset, Validation & Error Handling', () => {
   it('handles zero observations safely without division-by-zero across endpoints', async () => {
     const baseUrl = await startServerWithMock(
-      createAnalyticsMockClient({
+      createAnalyticsMockPool({
         rpcResponses: {
           get_analytics_overview: {
             total_junctions: 10,
@@ -432,7 +435,7 @@ describe('Analytics REST APIs - Empty Dataset, Validation & Error Handling', () 
   });
 
   it('validates junction UUIDs, missing junctions, date ranges, intervals, and limits', async () => {
-    const baseUrl = await startServerWithMock(createAnalyticsMockClient({ junctionFound: false }));
+    const baseUrl = await startServerWithMock(createAnalyticsMockPool({ junctionFound: false }));
 
     const badPathUuid = await fetch(`${baseUrl}/api/v1/analytics/junctions/not-a-uuid`);
     assert.equal(badPathUuid.status, 400);
@@ -467,7 +470,7 @@ describe('Analytics REST APIs - Empty Dataset, Validation & Error Handling', () 
 
   it('rejects disaggregation finer than stored observation interval', async () => {
     const baseUrl = await startServerWithMock(
-      createAnalyticsMockClient({
+      createAnalyticsMockPool({
         rpcResponses: {
           get_analytics_traffic_trends: {
             min_stored_interval_minutes: 60,
@@ -487,7 +490,7 @@ describe('Analytics REST APIs - Empty Dataset, Validation & Error Handling', () 
 
   it('returns sanitized 503 error on database failure without leaking internals', async () => {
     const baseUrl = await startServerWithMock(
-      createAnalyticsMockClient({
+      createAnalyticsMockPool({
         rpcError: { code: 'XX000', message: 'postgres://internal-secret-error' },
       }),
     );

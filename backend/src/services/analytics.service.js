@@ -198,9 +198,9 @@ function mapJunctionMetadata(row) {
   };
 }
 
-async function ensureOptionalActiveJunction(supabaseClient, junctionId) {
+async function ensureOptionalActiveJunction(dbPool, junctionId) {
   if (!junctionId) return null;
-  const junction = await findActiveJunctionById(supabaseClient, junctionId);
+  const junction = await findActiveJunctionById(dbPool, junctionId);
   if (!junction) {
     throw createAppError(404, 'JUNCTION_NOT_FOUND', 'Active junction not found.');
   }
@@ -210,9 +210,9 @@ async function ensureOptionalActiveJunction(supabaseClient, junctionId) {
 /**
  * GET /api/v1/analytics/overview
  */
-export async function getOverviewAnalytics(supabaseClient, query = {}) {
+export async function getOverviewAnalytics(dbPool, query = {}) {
   const filters = parseAnalyticsFilters(query, { allowJunctionId: false });
-  const raw = (await fetchOverviewAnalytics(supabaseClient, filters)) || {};
+  const raw = (await fetchOverviewAnalytics(dbPool, filters)) || {};
 
   const totalVehicles = Number(raw.total_vehicles ?? 0);
   const mostCongested = raw.most_congested_junction
@@ -253,20 +253,20 @@ export async function getOverviewAnalytics(supabaseClient, query = {}) {
 /**
  * GET /api/v1/analytics/junctions/:id
  */
-export async function getJunctionAnalytics(supabaseClient, junctionIdParam, query = {}) {
+export async function getJunctionAnalytics(dbPool, junctionIdParam, query = {}) {
   const junctionId = parseOptionalUuid(junctionIdParam, 'id', 'INVALID_ID');
   if (!junctionId) {
     throw createAppError(400, 'INVALID_ID', 'Invalid junction ID. Expected a valid UUID.');
   }
 
   const filters = parseAnalyticsFilters(query, { allowJunctionId: false });
-  const junctionRow = await findActiveJunctionById(supabaseClient, junctionId);
+  const junctionRow = await findActiveJunctionById(dbPool, junctionId);
   if (!junctionRow) {
     throw createAppError(404, 'JUNCTION_NOT_FOUND', 'Active junction not found.');
   }
 
   const raw =
-    (await fetchJunctionAnalytics(supabaseClient, {
+    (await fetchJunctionAnalytics(dbPool, {
       junctionId,
       start: filters.start,
       end: filters.end,
@@ -307,16 +307,16 @@ export async function getJunctionAnalytics(supabaseClient, junctionIdParam, quer
 /**
  * GET /api/v1/analytics/traffic-trends
  */
-export async function getTrafficTrendsAnalytics(supabaseClient, query = {}) {
+export async function getTrafficTrendsAnalytics(dbPool, query = {}) {
   const filters = parseAnalyticsFilters(query, {
     allowJunctionId: true,
     allowIntervalMinutes: true,
     allowLimit: true,
   });
 
-  await ensureOptionalActiveJunction(supabaseClient, filters.junctionId);
+  await ensureOptionalActiveJunction(dbPool, filters.junctionId);
 
-  const raw = (await fetchTrafficTrends(supabaseClient, filters)) || {};
+  const raw = (await fetchTrafficTrends(dbPool, filters)) || {};
   const minStoredInterval = toNullableNumber(raw.min_stored_interval_minutes);
   if (minStoredInterval !== null && filters.intervalMinutes < minStoredInterval) {
     throw createAppError(
@@ -359,11 +359,11 @@ export async function getTrafficTrendsAnalytics(supabaseClient, query = {}) {
 /**
  * GET /api/v1/analytics/vehicle-distribution
  */
-export async function getVehicleDistributionAnalytics(supabaseClient, query = {}) {
+export async function getVehicleDistributionAnalytics(dbPool, query = {}) {
   const filters = parseAnalyticsFilters(query, { allowJunctionId: true });
-  await ensureOptionalActiveJunction(supabaseClient, filters.junctionId);
+  await ensureOptionalActiveJunction(dbPool, filters.junctionId);
 
-  const raw = (await fetchVehicleDistribution(supabaseClient, filters)) || {};
+  const raw = (await fetchVehicleDistribution(dbPool, filters)) || {};
   const totalVehicles = Number(raw.total_vehicles ?? 0);
 
   return {
@@ -383,14 +383,14 @@ export async function getVehicleDistributionAnalytics(supabaseClient, query = {}
 /**
  * GET /api/v1/analytics/congestion
  */
-export async function getCongestionAnalytics(supabaseClient, query = {}) {
+export async function getCongestionAnalytics(dbPool, query = {}) {
   const filters = parseAnalyticsFilters(query, {
     allowJunctionId: true,
     allowIntervalMinutes: true,
   });
-  await ensureOptionalActiveJunction(supabaseClient, filters.junctionId);
+  await ensureOptionalActiveJunction(dbPool, filters.junctionId);
 
-  const raw = (await fetchCongestionAnalytics(supabaseClient, filters)) || {};
+  const raw = (await fetchCongestionAnalytics(dbPool, filters)) || {};
   const levelDist = raw.level_distribution || {};
 
   const mapJunctionSummary = (j) => {
@@ -456,11 +456,11 @@ export async function getCongestionAnalytics(supabaseClient, query = {}) {
 /**
  * GET /api/v1/analytics/turning-movements
  */
-export async function getTurningMovementsAnalytics(supabaseClient, query = {}) {
+export async function getTurningMovementsAnalytics(dbPool, query = {}) {
   const filters = parseAnalyticsFilters(query, { allowJunctionId: true });
-  await ensureOptionalActiveJunction(supabaseClient, filters.junctionId);
+  await ensureOptionalActiveJunction(dbPool, filters.junctionId);
 
-  const raw = (await fetchTurningMovementsAnalytics(supabaseClient, filters)) || {};
+  const raw = (await fetchTurningMovementsAnalytics(dbPool, filters)) || {};
 
   return {
     observationCount: Number(raw.observation_count ?? 0),

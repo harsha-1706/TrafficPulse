@@ -1,4 +1,4 @@
-import { executeSupabaseRead } from '../utils/errors.js';
+import { executeDbQuery } from '../utils/errors.js';
 
 const EXPECTED_CATEGORY_CODES = [
   'car',
@@ -12,22 +12,23 @@ const EXPECTED_CATEGORY_CODES = [
 
 /**
  * Executes a read-only connectivity and reference-data check against
- * public.vehicle_categories via the server-side Supabase client.
+ * public.vehicle_categories via the server-side PostgreSQL pool.
  *
- * @param {import('@supabase/supabase-js').SupabaseClient | null} supabaseClient
+ * @param {import('pg').Pool | null} dbPool
  */
-export async function checkDatabaseHealth(supabaseClient) {
-  const data = await executeSupabaseRead(
-    supabaseClient,
-    (client) =>
-      client
-        .from('vehicle_categories')
-        .select('code, name, pcu_factor, display_order')
-        .order('display_order', { ascending: true }),
+export async function checkDatabaseHealth(dbPool) {
+  const result = await executeDbQuery(
+    dbPool,
+    (pool) =>
+      pool.query(
+        `SELECT code, name, pcu_factor::float8 AS pcu_factor, display_order
+         FROM public.vehicle_categories
+         ORDER BY display_order ASC`,
+      ),
     'Database connectivity check failed.',
   );
 
-  const categories = Array.isArray(data) ? data : [];
+  const categories = Array.isArray(result?.rows) ? result.rows : [];
   const returnedCodes = categories.map((row) => row.code);
   const expectedCategoriesVerified =
     categories.length === EXPECTED_CATEGORY_CODES.length &&

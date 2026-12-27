@@ -6,14 +6,14 @@ import {
 /**
  * Creates controller handlers for /api/v1/simulation endpoints.
  *
- * @param {{ supabaseClient?: import('@supabase/supabase-js').SupabaseClient | null }} [dependencies]
+ * @param {{ dbPool?: import('pg').Pool | null }} [dependencies]
  */
 export function createSimulationController(dependencies = {}) {
-  const { supabaseClient = null } = dependencies;
+  const { dbPool = null } = dependencies;
 
   async function getScenarios(_req, res, next) {
     try {
-      const scenarios = await listSimulationScenarios(supabaseClient);
+      const scenarios = await listSimulationScenarios(dbPool);
       res.status(200).json({
         success: true,
         data: scenarios,
@@ -30,7 +30,7 @@ export function createSimulationController(dependencies = {}) {
 
   async function postGenerate(req, res, next) {
     try {
-      const summary = await generateSimulatedTraffic(supabaseClient, req.body);
+      const summary = await generateSimulatedTraffic(dbPool, req.body);
       res.status(201).json({
         success: true,
         data: summary,

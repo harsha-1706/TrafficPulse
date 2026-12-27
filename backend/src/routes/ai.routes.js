@@ -4,7 +4,7 @@ import { createAiController } from '../controllers/ai.controller.js';
 /**
  * Builds the /api/v1/ai router.
  *
- * @param {{ supabaseClient?: import('@supabase/supabase-js').SupabaseClient | null }} [dependencies]
+ * @param {{ dbPool?: import('pg').Pool | null }} [dependencies]
  */
 export function createAiRouter(dependencies = {}) {
   const router = Router();

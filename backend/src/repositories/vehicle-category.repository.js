@@ -1,19 +1,24 @@
-import { executeSupabaseRead } from '../utils/errors.js';
-
-const VEHICLE_CATEGORY_COLUMNS = 'id, code, name, pcu_factor, display_order, description';
+import { executeDbQuery } from '../utils/errors.js';
 
 /**
  * Retrieves all vehicle categories ordered by display_order ascending.
  *
- * @param {import('@supabase/supabase-js').SupabaseClient | null} supabaseClient
+ * @param {import('pg').Pool | null} dbPool
  */
-export async function findAllVehicleCategories(supabaseClient) {
-  const data = await executeSupabaseRead(supabaseClient, (client) =>
-    client
-      .from('vehicle_categories')
-      .select(VEHICLE_CATEGORY_COLUMNS)
-      .order('display_order', { ascending: true }),
+export async function findAllVehicleCategories(dbPool) {
+  const result = await executeDbQuery(dbPool, (pool) =>
+    pool.query(
+      `SELECT
+         id,
+         code,
+         name,
+         pcu_factor::float8 AS pcu_factor,
+         display_order,
+         description
+       FROM public.vehicle_categories
+       ORDER BY display_order ASC`,
+    ),
   );
 
-  return Array.isArray(data) ? data : [];
+  return Array.isArray(result?.rows) ? result.rows : [];
 }

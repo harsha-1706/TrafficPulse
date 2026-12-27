@@ -4,7 +4,7 @@ import { createAnalyticsController } from '../controllers/analytics.controller.j
 /**
  * Builds the /api/v1/analytics router.
  *
- * @param {{ supabaseClient?: import('@supabase/supabase-js').SupabaseClient | null }} [dependencies]
+ * @param {{ dbPool?: import('pg').Pool | null }} [dependencies]
  */
 export function createAnalyticsRouter(dependencies = {}) {
   const router = Router();
