@@ -1,16 +1,20 @@
+import { closeDbPool, createDbPool } from './../config/db.js';
 import { loadDotenvFile, loadEnv } from './../config/env.js';
-import { createSupabaseAdminClient } from './../config/supabase.js';
 import { initializeDemoNetworkAndScenario } from './../services/simulation.service.js';
 
 async function main() {
   loadDotenvFile();
-  const config = loadEnv(process.env, { requireSupabase: true });
-  const supabaseClient = createSupabaseAdminClient(config);
+  const config = loadEnv(process.env, { requireDatabase: true });
+  const dbPool = createDbPool(config);
 
-  const summary = await initializeDemoNetworkAndScenario(supabaseClient);
-  console.info(
-    `[trafficpulse-demo-init] Initialized ${summary.junctionCount} demo junctions and scenario "${summary.scenario.code}" (${summary.scenario.id}).`,
-  );
+  try {
+    const summary = await initializeDemoNetworkAndScenario(dbPool);
+    console.info(
+      `[trafficpulse-demo-init] Initialized ${summary.junctionCount} demo junctions and scenario "${summary.scenario.code}" (${summary.scenario.id}).`,
+    );
+  } finally {
+    await closeDbPool(dbPool);
+  }
 }
 
 main().catch((err) => {

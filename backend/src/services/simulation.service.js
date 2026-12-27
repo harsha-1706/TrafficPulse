@@ -40,9 +40,9 @@ function mapScenario(row) {
 /**
  * Idempotently initializes the 10-junction demo network and default scenario.
  */
-export async function initializeDemoNetworkAndScenario(supabaseClient) {
-  const junctions = await upsertDemoJunctions(supabaseClient, DEMO_JUNCTIONS);
-  const scenario = await ensureDefaultScenario(supabaseClient, DEMO_DEFAULT_SCENARIO);
+export async function initializeDemoNetworkAndScenario(dbPool) {
+  const junctions = await upsertDemoJunctions(dbPool, DEMO_JUNCTIONS);
+  const scenario = await ensureDefaultScenario(dbPool, DEMO_DEFAULT_SCENARIO);
 
   return {
     junctionCount: junctions.length,
@@ -54,8 +54,8 @@ export async function initializeDemoNetworkAndScenario(supabaseClient) {
 /**
  * Lists active simulation scenarios.
  */
-export async function listSimulationScenarios(supabaseClient) {
-  const rows = await findActiveScenarios(supabaseClient);
+export async function listSimulationScenarios(dbPool) {
+  const rows = await findActiveScenarios(dbPool);
   return rows.map(mapScenario);
 }
 
@@ -169,16 +169,16 @@ function validateGenerationInput(input) {
 /**
  * Generates and atomically persists structured simulated traffic observations.
  */
-export async function generateSimulatedTraffic(supabaseClient, rawInput) {
+export async function generateSimulatedTraffic(dbPool, rawInput) {
   const params = validateGenerationInput(rawInput);
 
   let scenario = null;
   if (params.scenarioId) {
-    scenario = await findScenarioById(supabaseClient, params.scenarioId);
+    scenario = await findScenarioById(dbPool, params.scenarioId);
   } else if (params.scenarioCode) {
-    scenario = await findScenarioByCode(supabaseClient, params.scenarioCode);
+    scenario = await findScenarioByCode(dbPool, params.scenarioCode);
   } else {
-    scenario = await findDefaultScenario(supabaseClient);
+    scenario = await findDefaultScenario(dbPool);
   }
 
   if (!scenario) {
@@ -195,8 +195,8 @@ export async function generateSimulatedTraffic(supabaseClient, rawInput) {
   }
 
   const junctions = params.junctionIds
-    ? await findActiveJunctionsByIds(supabaseClient, params.junctionIds)
-    : await findActiveJunctions(supabaseClient);
+    ? await findActiveJunctionsByIds(dbPool, params.junctionIds)
+    : await findActiveJunctions(dbPool);
 
   if (params.junctionIds && junctions.length !== params.junctionIds.length) {
     throw createAppError(
@@ -222,7 +222,7 @@ export async function generateSimulatedTraffic(supabaseClient, rawInput) {
     );
   }
 
-  const vehicleCategories = await findAllVehicleCategories(supabaseClient);
+  const vehicleCategories = await findAllVehicleCategories(dbPool);
   if (vehicleCategories.length !== 7) {
     throw createAppError(
       500,
@@ -240,7 +240,7 @@ export async function generateSimulatedTraffic(supabaseClient, rawInput) {
     intervalMinutes: effectiveIntervalMinutes,
   });
 
-  const rpcSummary = await insertSimulatedObservationsBatch(supabaseClient, observations);
+  const rpcSummary = await insertSimulatedObservationsBatch(dbPool, observations);
   const startDate = new Date(params.startTimestamp);
   const endDate = new Date(
     startDate.getTime() + params.intervalCount * effectiveIntervalMinutes * 60 * 1000,

@@ -3,14 +3,14 @@ import { listVehicleCategories } from '../services/vehicle-category.service.js';
 /**
  * Creates controller handlers for /api/v1/vehicle-categories.
  *
- * @param {{ supabaseClient?: import('@supabase/supabase-js').SupabaseClient | null }} [dependencies]
+ * @param {{ dbPool?: import('pg').Pool | null }} [dependencies]
  */
 export function createVehicleCategoryController(dependencies = {}) {
-  const { supabaseClient = null } = dependencies;
+  const { dbPool = null } = dependencies;
 
   async function getVehicleCategories(_req, res, next) {
     try {
-      const categories = await listVehicleCategories(supabaseClient);
+      const categories = await listVehicleCategories(dbPool);
       res.status(200).json({
         success: true,
         data: categories,

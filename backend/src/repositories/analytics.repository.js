@@ -1,120 +1,112 @@
-import { executeSupabaseRead } from '../utils/errors.js';
+import { executeDbQuery } from '../utils/errors.js';
 
 /**
- * Calls read-only PostgreSQL RPC for overall dataset analytics.
+ * Calls read-only PostgreSQL function for overall dataset analytics.
  */
-export async function fetchOverviewAnalytics(supabaseClient, { start, end, scenarioId }) {
-  return executeSupabaseRead(
-    supabaseClient,
-    (client) =>
-      client.rpc('get_analytics_overview', {
-        p_start: start,
-        p_end: end,
-        p_scenario_id: scenarioId,
-      }),
+export async function fetchOverviewAnalytics(dbPool, { start, end, scenarioId }) {
+  const res = await executeDbQuery(
+    dbPool,
+    (pool) =>
+      pool.query(
+        'SELECT public.get_analytics_overview($1::timestamptz, $2::timestamptz, $3::uuid) AS result',
+        [start, end, scenarioId],
+      ),
     'Failed to aggregate overview analytics.',
   );
+  return res?.rows?.[0]?.result ?? null;
 }
 
 /**
- * Calls read-only PostgreSQL RPC for single-junction analytics.
+ * Calls read-only PostgreSQL function for single-junction analytics.
  */
 export async function fetchJunctionAnalytics(
-  supabaseClient,
+  dbPool,
   { junctionId, start, end, scenarioId },
 ) {
-  return executeSupabaseRead(
-    supabaseClient,
-    (client) =>
-      client.rpc('get_analytics_junction_detail', {
-        p_junction_id: junctionId,
-        p_start: start,
-        p_end: end,
-        p_scenario_id: scenarioId,
-      }),
+  const res = await executeDbQuery(
+    dbPool,
+    (pool) =>
+      pool.query(
+        'SELECT public.get_analytics_junction_detail($1::uuid, $2::timestamptz, $3::timestamptz, $4::uuid) AS result',
+        [junctionId, start, end, scenarioId],
+      ),
     'Failed to aggregate junction analytics.',
   );
+  return res?.rows?.[0]?.result ?? null;
 }
 
 /**
- * Calls read-only PostgreSQL RPC for time-bucketed traffic trends.
+ * Calls read-only PostgreSQL function for time-bucketed traffic trends.
  */
 export async function fetchTrafficTrends(
-  supabaseClient,
+  dbPool,
   { start, end, junctionId, scenarioId, intervalMinutes, limit },
 ) {
-  return executeSupabaseRead(
-    supabaseClient,
-    (client) =>
-      client.rpc('get_analytics_traffic_trends', {
-        p_start: start,
-        p_end: end,
-        p_junction_id: junctionId,
-        p_scenario_id: scenarioId,
-        p_interval_minutes: intervalMinutes,
-        p_limit: limit,
-      }),
+  const res = await executeDbQuery(
+    dbPool,
+    (pool) =>
+      pool.query(
+        'SELECT public.get_analytics_traffic_trends($1::timestamptz, $2::timestamptz, $3::uuid, $4::uuid, $5::integer, $6::integer) AS result',
+        [start, end, junctionId, scenarioId, intervalMinutes, limit],
+      ),
     'Failed to aggregate traffic trends.',
   );
+  return res?.rows?.[0]?.result ?? null;
 }
 
 /**
- * Calls read-only PostgreSQL RPC for vehicle category distribution.
+ * Calls read-only PostgreSQL function for vehicle category distribution.
  */
 export async function fetchVehicleDistribution(
-  supabaseClient,
+  dbPool,
   { start, end, junctionId, scenarioId },
 ) {
-  return executeSupabaseRead(
-    supabaseClient,
-    (client) =>
-      client.rpc('get_analytics_vehicle_distribution', {
-        p_start: start,
-        p_end: end,
-        p_junction_id: junctionId,
-        p_scenario_id: scenarioId,
-      }),
+  const res = await executeDbQuery(
+    dbPool,
+    (pool) =>
+      pool.query(
+        'SELECT public.get_analytics_vehicle_distribution($1::timestamptz, $2::timestamptz, $3::uuid, $4::uuid) AS result',
+        [start, end, junctionId, scenarioId],
+      ),
     'Failed to aggregate vehicle distribution.',
   );
+  return res?.rows?.[0]?.result ?? null;
 }
 
 /**
- * Calls read-only PostgreSQL RPC for congestion summary and time-series.
+ * Calls read-only PostgreSQL function for congestion summary and time-series.
  */
 export async function fetchCongestionAnalytics(
-  supabaseClient,
+  dbPool,
   { start, end, junctionId, scenarioId, intervalMinutes },
 ) {
-  return executeSupabaseRead(
-    supabaseClient,
-    (client) =>
-      client.rpc('get_analytics_congestion', {
-        p_start: start,
-        p_end: end,
-        p_junction_id: junctionId,
-        p_scenario_id: scenarioId,
-        p_interval_minutes: intervalMinutes,
-      }),
+  const res = await executeDbQuery(
+    dbPool,
+    (pool) =>
+      pool.query(
+        'SELECT public.get_analytics_congestion($1::timestamptz, $2::timestamptz, $3::uuid, $4::uuid, $5::integer) AS result',
+        [start, end, junctionId, scenarioId, intervalMinutes],
+      ),
     'Failed to aggregate congestion analytics.',
   );
+  return res?.rows?.[0]?.result ?? null;
 }
 
 /**
- * Calls read-only PostgreSQL RPC for turning movement totals and junction breakdown.
+ * Calls read-only PostgreSQL function for turning movement totals and junction breakdown.
  */
 export async function fetchTurningMovementsAnalytics(
-  supabaseClient,
+  dbPool,
   { start, end, junctionId, scenarioId },
 ) {
-  return executeSupabaseRead(
-    supabaseClient,
-    (client) =>
-      client.rpc('get_analytics_turning_movements', {
-        p_start: start,
-        p_end: end,
-        p_junction_id: junctionId,
-        p_scenario_id: scenarioId,
-      }),
+  const res = await executeDbQuery(
+    dbPool,
+    (pool) =>
+      pool.query(
+        'SELECT public.get_analytics_turning_movements($1::timestamptz, $2::timestamptz, $3::uuid, $4::uuid) AS result',
+        [start, end, junctionId, scenarioId],
+      ),
     'Failed to aggregate turning movement analytics.',
   );
+  return res?.rows?.[0]?.result ?? null;
 }

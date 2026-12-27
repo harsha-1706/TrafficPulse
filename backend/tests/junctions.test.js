@@ -5,9 +5,9 @@ import { loadEnv } from '../src/config/env.js';
 
 let activeServer = null;
 
-async function startServerWithMock(mockSupabaseClient) {
+async function startServerWithMock(mockDbPool) {
   const config = loadEnv({ NODE_ENV: 'test' });
-  const app = createApp(config, { supabaseClient: mockSupabaseClient });
+  const app = createApp(config, { dbPool: mockDbPool });
 
   await new Promise((resolve) => {
     activeServer = app.listen(0, '127.0.0.1', resolve);
@@ -17,41 +17,23 @@ async function startServerWithMock(mockSupabaseClient) {
   return `http://127.0.0.1:${address.port}`;
 }
 
-function createJunctionMockClient({
+function createJunctionMockPool({
   listData = [],
   singleData = null,
-  error = null,
   throwErr = null,
   spy = null,
 } = {}) {
   return {
-    from(tableName) {
-      return {
-        select(columns) {
-          const filters = [];
-          const chain = {
-            eq(col, val) {
-              filters.push({ col, val });
-              return chain;
-            },
-            async order(orderCol, orderOpts) {
-              if (spy) {
-                spy({ mode: 'list', tableName, columns, filters, orderCol, orderOpts });
-              }
-              if (throwErr) throw throwErr;
-              return { data: listData, error };
-            },
-            async maybeSingle() {
-              if (spy) {
-                spy({ mode: 'single', tableName, columns, filters });
-              }
-              if (throwErr) throw throwErr;
-              return { data: singleData, error };
-            },
-          };
-          return chain;
-        },
-      };
+    async query(sql, params = []) {
+      const isSingle = /WHERE id = \$1::uuid/i.test(sql);
+      if (spy) {
+        spy({ mode: isSingle ? 'single' : 'list', sql, params });
+      }
+      if (throwErr) throw throwErr;
+      if (isSingle) {
+        return { rows: singleData ? [singleData] : [] };
+      }
+      return { rows: listData };
     },
   };
 }
@@ -72,8 +54,8 @@ describe('GET /api/v1/junctions', () => {
       name: 'Silk Board Junction',
       corridor: 'Outer Ring Road',
       city: 'Bengaluru',
-      latitude: '12.917650',
-      longitude: '77.623820',
+      latitude: 12.91765,
+      longitude: 77.62382,
       junction_type: 'flyover_interchange',
       lane_count: 8,
       hourly_capacity_pcu: 4200,
@@ -81,7 +63,7 @@ describe('GET /api/v1/junctions', () => {
     };
 
     const baseUrl = await startServerWithMock(
-      createJunctionMockClient({
+      createJunctionMockPool({
         listData: [sampleJunction],
         spy: (q) => {
           querySpy = q;
@@ -93,10 +75,10 @@ describe('GET /api/v1/junctions', () => {
     const body = await response.json();
 
     assert.equal(response.status, 200);
-    assert.equal(querySpy.tableName, 'junctions');
-    assert.notEqual(querySpy.columns.trim(), '*');
-    assert.deepEqual(querySpy.filters, [{ col: 'is_active', val: true }]);
-    assert.equal(querySpy.orderCol, 'name');
+    assert.match(querySpy.sql, /FROM public\.junctions/i);
+    assert.equal(/SELECT\s+\*/i.test(querySpy.sql), false);
+    assert.match(querySpy.sql, /WHERE is_active = true/i);
+    assert.match(querySpy.sql, /ORDER BY name ASC/i);
 
     assert.equal(body.success, true);
     assert.equal(body.meta.count, 1);
@@ -117,7 +99,7 @@ describe('GET /api/v1/junctions', () => {
   });
 
   it('returns 200 with an empty array when junctions table is empty', async () => {
-    const baseUrl = await startServerWithMock(createJunctionMockClient({ listData: [] }));
+    const baseUrl = await startServerWithMock(createJunctionMockPool({ listData: [] }));
     const response = await fetch(`${baseUrl}/api/v1/junctions`);
     const body = await response.json();
 
@@ -130,8 +112,8 @@ describe('GET /api/v1/junctions', () => {
 
   it('returns sanitized 503 error when junctions query fails', async () => {
     const baseUrl = await startServerWithMock(
-      createJunctionMockClient({
-        error: { message: 'postgres://internal-failure' },
+      createJunctionMockPool({
+        throwErr: new Error('postgres://internal-failure'),
       }),
     );
 
@@ -153,15 +135,15 @@ describe('GET /api/v1/junctions/:id', () => {
   it('returns 200 with the matching active junction for a valid UUID', async () => {
     let querySpy = null;
     const baseUrl = await startServerWithMock(
-      createJunctionMockClient({
+      createJunctionMockPool({
         singleData: {
           id: validUuid,
           code: 'BLR-HBL-01',
           name: 'Hebbal Flyover',
           corridor: 'Bellary Road',
           city: 'Bengaluru',
-          latitude: '13.035800',
-          longitude: '77.597000',
+          latitude: 13.0358,
+          longitude: 77.597,
           junction_type: 'flyover_interchange',
           lane_count: 6,
           hourly_capacity_pcu: 3600,
@@ -177,10 +159,8 @@ describe('GET /api/v1/junctions/:id', () => {
     const body = await response.json();
 
     assert.equal(response.status, 200);
-    assert.deepEqual(querySpy.filters, [
-      { col: 'id', val: validUuid },
-      { col: 'is_active', val: true },
-    ]);
+    assert.deepEqual(querySpy.params, [validUuid]);
+    assert.match(querySpy.sql, /is_active = true/i);
     assert.equal(body.success, true);
     assert.equal(body.data.id, validUuid);
     assert.equal(body.data.code, 'BLR-HBL-01');
@@ -188,7 +168,7 @@ describe('GET /api/v1/junctions/:id', () => {
   });
 
   it('returns 404 when no active junction matches a valid UUID', async () => {
-    const baseUrl = await startServerWithMock(createJunctionMockClient({ singleData: null }));
+    const baseUrl = await startServerWithMock(createJunctionMockPool({ singleData: null }));
     const response = await fetch(`${baseUrl}/api/v1/junctions/${validUuid}`);
     const body = await response.json();
 
@@ -200,7 +180,7 @@ describe('GET /api/v1/junctions/:id', () => {
   it('returns 400 for an invalid UUID without querying the database', async () => {
     let queried = false;
     const baseUrl = await startServerWithMock(
-      createJunctionMockClient({
+      createJunctionMockPool({
         spy: () => {
           queried = true;
         },
@@ -218,7 +198,7 @@ describe('GET /api/v1/junctions/:id', () => {
 
   it('returns sanitized 503 when single-junction query fails', async () => {
     const baseUrl = await startServerWithMock(
-      createJunctionMockClient({
+      createJunctionMockPool({
         throwErr: new Error('network error'),
       }),
     );

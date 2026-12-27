@@ -54,9 +54,9 @@ const MOCK_JUNCTION_1 = {
 
 let activeServer = null;
 
-async function startServerWithMock(mockClient) {
+async function startServerWithMock(mockDbPool) {
   const config = loadEnv({ NODE_ENV: 'test' });
-  const app = createApp(config, { supabaseClient: mockClient });
+  const app = createApp(config, { dbPool: mockDbPool });
   await new Promise((resolve) => {
     activeServer = app.listen(0, '127.0.0.1', resolve);
   });
@@ -71,7 +71,7 @@ afterEach(async () => {
   }
 });
 
-function createSimulationMockClient({
+function createSimulationMockPool({
   scenarios = [MOCK_SCENARIO],
   junctions = [MOCK_JUNCTION_1],
   categories = MOCK_CATEGORIES,
@@ -81,115 +81,83 @@ function createSimulationMockClient({
   upsertSpy = null,
 } = {}) {
   return {
-    from(tableName) {
-      if (tableName === 'junctions') {
+    async query(sql, params = []) {
+      if (sql.includes('INSERT INTO public.junctions')) {
+        const rows = JSON.parse(params[0]);
+        if (upsertSpy) upsertSpy({ tableName: 'junctions', rows, opts: { onConflict: 'code' } });
         return {
-          upsert(rows, opts) {
-            if (upsertSpy) upsertSpy({ tableName, rows, opts });
-            return {
-              select() {
-                return {
-                  order: async () => ({
-                    data: rows.map((r, i) => ({
-                      ...r,
-                      id: `11111111-1111-4111-8111-${String(i + 1).padStart(12, '0')}`,
-                    })),
-                    error: null,
-                  }),
-                };
-              },
-            };
-          },
-          select() {
-            let filterIds = null;
-            const chain = {
-              in(_col, vals) {
-                filterIds = vals;
-                return chain;
-              },
-              eq() {
-                return chain;
-              },
-              order: async () => ({
-                data: filterIds
-                  ? junctions.filter((j) => filterIds.includes(j.id))
-                  : junctions,
-                error: null,
-              }),
-            };
-            return chain;
-          },
+          rows: rows.map((r, i) => ({
+            ...r,
+            id: `11111111-1111-4111-8111-${String(i + 1).padStart(12, '0')}`,
+          })),
         };
       }
 
-      if (tableName === 'simulation_scenarios') {
+      if (sql.includes('FROM public.junctions')) {
+        const filterIds = sql.includes('ANY($1::uuid[])') ? params[0] : null;
         return {
-          select() {
-            let eqCode = null;
-            let eqId = null;
-            let eqDefault = null;
-            const chain = {
-              eq(col, val) {
-                if (col === 'code') eqCode = val;
-                if (col === 'id') eqId = val;
-                if (col === 'is_default') eqDefault = val;
-                return chain;
-              },
-              order() {
-                return chain;
-              },
-              async maybeSingle() {
-                if (eqDefault) return { data: existingDefaultScenario || scenarios.find((s) => s.is_default) || null, error: null };
-                if (eqCode) return { data: scenarios.find((s) => s.code === eqCode) || null, error: null };
-                if (eqId) return { data: scenarios.find((s) => s.id === eqId) || null, error: null };
-                return { data: null, error: null };
-              },
-              then(resolve) {
-                return Promise.resolve({ data: scenarios, error: null }).then(resolve);
-              },
-            };
-            return chain;
-          },
-          upsert(row, opts) {
-            if (upsertSpy) upsertSpy({ tableName, rows: [row], opts });
-            return {
-              select() {
-                return {
-                  single: async () => ({
-                    data: { ...row, id: MOCK_SCENARIO.id },
-                    error: null,
-                  }),
-                };
-              },
-            };
-          },
+          rows: filterIds ? junctions.filter((j) => filterIds.includes(j.id)) : junctions,
         };
       }
 
-      if (tableName === 'vehicle_categories') {
+      if (sql.includes('INSERT INTO public.simulation_scenarios')) {
+        const row = {
+          id: MOCK_SCENARIO.id,
+          code: params[0],
+          name: params[1],
+          description: params[2],
+          scenario_type: params[3],
+          interval_minutes: params[4],
+          window_start: params[5],
+          window_end: params[6],
+          parameters: JSON.parse(params[7]),
+          is_default: params[8],
+          is_active: params[9],
+        };
+        if (upsertSpy) upsertSpy({ tableName: 'simulation_scenarios', rows: [row], opts: { onConflict: 'code' } });
+        return { rows: [row] };
+      }
+
+      if (sql.includes('FROM public.simulation_scenarios')) {
+        if (sql.includes('WHERE is_default = true')) {
+          const match = existingDefaultScenario || scenarios.find((s) => s.is_default) || null;
+          return { rows: match ? [match] : [] };
+        }
+        if (sql.includes('WHERE code = $1')) {
+          const match = scenarios.find((s) => s.code === params[0]) || null;
+          return { rows: match ? [match] : [] };
+        }
+        if (sql.includes('WHERE id = $1::uuid')) {
+          const match = scenarios.find((s) => s.id === params[0]) || null;
+          return { rows: match ? [match] : [] };
+        }
+        return { rows: scenarios };
+      }
+
+      if (sql.includes('FROM public.vehicle_categories')) {
+        return { rows: categories };
+      }
+
+      if (sql.includes('public.insert_simulated_observations_batch')) {
+        const obs = JSON.parse(params[0]);
+        if (rpcSpy) {
+          rpcSpy({ fnName: 'insert_simulated_observations_batch', args: { p_observations: obs } });
+        }
+        if (rpcError) throw rpcError;
         return {
-          select() {
-            return {
-              order: async () => ({ data: categories, error: null }),
-            };
-          },
+          rows: [
+            {
+              result: {
+                inserted_observations: obs.length,
+                inserted_vehicle_counts: obs.reduce((s, o) => s + o.vehicle_counts.length, 0),
+                inserted_turning_movements: obs.reduce((s, o) => s + o.turning_movements.length, 0),
+              },
+            },
+          ],
         };
       }
 
-      throw new Error(`Unexpected table ${tableName}`);
-    },
-    async rpc(fnName, args) {
-      if (rpcSpy) rpcSpy({ fnName, args });
-      if (rpcError) return { data: null, error: rpcError };
-      const obs = args.p_observations;
-      return {
-        data: {
-          inserted_observations: obs.length,
-          inserted_vehicle_counts: obs.reduce((s, o) => s + o.vehicle_counts.length, 0),
-          inserted_turning_movements: obs.reduce((s, o) => s + o.turning_movements.length, 0),
-        },
-        error: null,
-      };
+      throw new Error(`Unexpected SQL: ${sql}`);
     },
   };
 }
@@ -289,7 +257,7 @@ describe('TrafficPulse traffic pattern & generator unit tests', () => {
 describe('Demo network and scenario initialization', () => {
   it('upserts 10 demo junctions without internal demandProfile field and avoids duplicate default scenario', async () => {
     const upserts = [];
-    const client = createSimulationMockClient({
+    const client = createSimulationMockPool({
       scenarios: [],
       existingDefaultScenario: { ...MOCK_SCENARIO, code: 'other-default', is_default: true },
       upsertSpy: (entry) => upserts.push(entry),
@@ -312,7 +280,7 @@ describe('Demo network and scenario initialization', () => {
 
 describe('Simulation REST API endpoints', () => {
   it('lists active simulation scenarios on GET /api/v1/simulation/scenarios', async () => {
-    const baseUrl = await startServerWithMock(createSimulationMockClient());
+    const baseUrl = await startServerWithMock(createSimulationMockPool());
     const res = await fetch(`${baseUrl}/api/v1/simulation/scenarios`);
     const body = await res.json();
 
@@ -326,7 +294,7 @@ describe('Simulation REST API endpoints', () => {
   it('generates and atomically persists observations via RPC on POST /api/v1/simulation/generate', async () => {
     let rpcCall = null;
     const baseUrl = await startServerWithMock(
-      createSimulationMockClient({
+      createSimulationMockPool({
         rpcSpy: (call) => {
           rpcCall = call;
         },
@@ -356,7 +324,7 @@ describe('Simulation REST API endpoints', () => {
   });
 
   it('returns 400 for invalid generation parameters and oversized batches', async () => {
-    const baseUrl = await startServerWithMock(createSimulationMockClient());
+    const baseUrl = await startServerWithMock(createSimulationMockPool());
 
     const invalidDateRes = await fetch(`${baseUrl}/api/v1/simulation/generate`, {
       method: 'POST',
@@ -386,8 +354,8 @@ describe('Simulation REST API endpoints', () => {
 
   it('returns 409 Conflict when duplicate intervals are detected by PostgreSQL unique constraint', async () => {
     const baseUrl = await startServerWithMock(
-      createSimulationMockClient({
-        rpcError: { code: '23505', message: 'duplicate key value violates unique constraint' },
+      createSimulationMockPool({
+        rpcError: Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' }),
       }),
     );
 
@@ -408,8 +376,8 @@ describe('Simulation REST API endpoints', () => {
 
   it('returns sanitized 503 error when atomic RPC fails unexpectedly', async () => {
     const baseUrl = await startServerWithMock(
-      createSimulationMockClient({
-        rpcError: { code: 'XX000', message: 'secret postgres failure detail' },
+      createSimulationMockPool({
+        rpcError: Object.assign(new Error('secret postgres failure detail'), { code: 'XX000' }),
       }),
     );
 

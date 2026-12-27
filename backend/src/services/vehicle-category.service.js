@@ -19,9 +19,9 @@ function mapVehicleCategory(row) {
 /**
  * Returns formatted public vehicle category records ordered by displayOrder.
  *
- * @param {import('@supabase/supabase-js').SupabaseClient | null} supabaseClient
+ * @param {import('pg').Pool | null} dbPool
  */
-export async function listVehicleCategories(supabaseClient) {
-  const rows = await findAllVehicleCategories(supabaseClient);
+export async function listVehicleCategories(dbPool) {
+  const rows = await findAllVehicleCategories(dbPool);
   return rows.map(mapVehicleCategory);
 }

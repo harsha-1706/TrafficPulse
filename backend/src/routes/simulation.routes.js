@@ -4,7 +4,7 @@ import { createSimulationController } from '../controllers/simulation.controller
 /**
  * Builds the /api/v1/simulation router.
  *
- * @param {{ supabaseClient?: import('@supabase/supabase-js').SupabaseClient | null }} [dependencies]
+ * @param {{ dbPool?: import('pg').Pool | null }} [dependencies]
  */
 export function createSimulationRouter(dependencies = {}) {
   const router = Router();

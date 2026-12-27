@@ -32,26 +32,26 @@ function mapJunction(row) {
 /**
  * Returns all active traffic junctions formatted for REST responses.
  *
- * @param {import('@supabase/supabase-js').SupabaseClient | null} supabaseClient
+ * @param {import('pg').Pool | null} dbPool
  */
-export async function listJunctions(supabaseClient) {
-  const rows = await findActiveJunctions(supabaseClient);
+export async function listJunctions(dbPool) {
+  const rows = await findActiveJunctions(dbPool);
   return rows.map(mapJunction);
 }
 
 /**
  * Validates a junction UUID and returns the active junction, or throws 400 / 404.
  *
- * @param {import('@supabase/supabase-js').SupabaseClient | null} supabaseClient
+ * @param {import('pg').Pool | null} dbPool
  * @param {string} id
  */
-export async function getJunctionById(supabaseClient, id) {
+export async function getJunctionById(dbPool, id) {
   const normalizedId = typeof id === 'string' ? id.trim() : '';
   if (!UUID_REGEX.test(normalizedId)) {
     throw createAppError(400, 'INVALID_ID', 'Invalid junction ID. Expected a valid UUID.');
   }
 
-  const row = await findActiveJunctionById(supabaseClient, normalizedId);
+  const row = await findActiveJunctionById(dbPool, normalizedId);
   if (!row) {
     throw createAppError(404, 'JUNCTION_NOT_FOUND', 'Active junction not found.');
   }

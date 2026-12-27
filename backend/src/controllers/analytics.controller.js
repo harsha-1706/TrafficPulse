@@ -20,14 +20,14 @@ function buildMeta(extra = {}) {
 /**
  * Creates controller handlers for /api/v1/analytics endpoints.
  *
- * @param {{ supabaseClient?: import('@supabase/supabase-js').SupabaseClient | null }} [dependencies]
+ * @param {{ dbPool?: import('pg').Pool | null }} [dependencies]
  */
 export function createAnalyticsController(dependencies = {}) {
-  const { supabaseClient = null } = dependencies;
+  const { dbPool = null } = dependencies;
 
   async function overview(req, res, next) {
     try {
-      const data = await getOverviewAnalytics(supabaseClient, req.query);
+      const data = await getOverviewAnalytics(dbPool, req.query);
       res.status(200).json({ success: true, data, meta: buildMeta() });
     } catch (err) {
       next(err);
@@ -36,7 +36,7 @@ export function createAnalyticsController(dependencies = {}) {
 
   async function junctionDetail(req, res, next) {
     try {
-      const data = await getJunctionAnalytics(supabaseClient, req.params.id, req.query);
+      const data = await getJunctionAnalytics(dbPool, req.params.id, req.query);
       res.status(200).json({ success: true, data, meta: buildMeta() });
     } catch (err) {
       next(err);
@@ -45,7 +45,7 @@ export function createAnalyticsController(dependencies = {}) {
 
   async function trafficTrends(req, res, next) {
     try {
-      const data = await getTrafficTrendsAnalytics(supabaseClient, req.query);
+      const data = await getTrafficTrendsAnalytics(dbPool, req.query);
       res.status(200).json({
         success: true,
         data,
@@ -62,7 +62,7 @@ export function createAnalyticsController(dependencies = {}) {
 
   async function vehicleDistribution(req, res, next) {
     try {
-      const data = await getVehicleDistributionAnalytics(supabaseClient, req.query);
+      const data = await getVehicleDistributionAnalytics(dbPool, req.query);
       res.status(200).json({
         success: true,
         data,
@@ -75,7 +75,7 @@ export function createAnalyticsController(dependencies = {}) {
 
   async function congestion(req, res, next) {
     try {
-      const data = await getCongestionAnalytics(supabaseClient, req.query);
+      const data = await getCongestionAnalytics(dbPool, req.query);
       res.status(200).json({
         success: true,
         data,
@@ -91,7 +91,7 @@ export function createAnalyticsController(dependencies = {}) {
 
   async function turningMovements(req, res, next) {
     try {
-      const data = await getTurningMovementsAnalytics(supabaseClient, req.query);
+      const data = await getTurningMovementsAnalytics(dbPool, req.query);
       res.status(200).json({
         success: true,
         data,
